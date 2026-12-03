@@ -1,49 +1,50 @@
 # ---------------------------------------------------------------------------
-# Stage 1: Build Frontend Assets
+# Stage 1: Build React Frontend
 # ---------------------------------------------------------------------------
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS frontend-builder
 
 WORKDIR /app
 
-# VITE_* vars are baked into the client bundle at BUILD time — runtime
-# `environment:` entries in docker-compose never reach them. Defaults match
-# local `.env` values so plain `docker compose up --build` keeps working;
-# docker-compose.prod.yml overrides them as build args (deterministic even
-# when .env.production is absent from a clean git clone — it is git-ignored).
+# Accept build-time variables for frontend bundle configuration
 ARG VITE_STORAGE_PROVIDER=local
 ARG VITE_STORAGE_API_BASE_URL=/api
-ARG VITE_ORGANIZATION_ID=local-development
+ARG VITE_ORGANIZATION_ID=circor-flow-technologies
+
 ENV VITE_STORAGE_PROVIDER=${VITE_STORAGE_PROVIDER} \
     VITE_STORAGE_API_BASE_URL=${VITE_STORAGE_API_BASE_URL} \
     VITE_ORGANIZATION_ID=${VITE_ORGANIZATION_ID}
 
-# Install dependencies with clean cache
 COPY package*.json ./
 RUN npm ci
 
-# Copy source code and build client bundle
 COPY . .
 RUN npm run build
 
 # ---------------------------------------------------------------------------
-# Stage 2: Ultra-Lightweight Production Runtime
+# Stage 2: Production Python FastAPI Runtime
 # ---------------------------------------------------------------------------
-FROM node:20-alpine AS runner
+FROM python:3.12-slim AS runner
 
 WORKDIR /app
 
-ENV NODE_ENV=production
-ENV PORT=5000
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=5000
 
-# Copy only production dependencies and built assets
-COPY package*.json ./
-RUN npm ci --only=production && npm install tsx
+# Install dependencies
+COPY backend/requirements.txt ./backend/
+RUN pip install --no-cache-dir -r backend/requirements.txt
 
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/server ./server
-COPY --from=builder /app/database ./database
+# Copy built frontend assets from Stage 1
+COPY --from=frontend-builder /app/dist ./dist
+
+# Copy backend application files
+COPY backend ./backend
+COPY database ./database
+COPY scripts ./scripts
+COPY run.py start_backend.py ./
 
 EXPOSE 5000
 
-# High performance Node.js server with in-memory caching & compression
-CMD ["npx", "tsx", "server/server.ts"]
+# Start unified FastAPI server (serves frontend + REST API + MySQL adapter)
+CMD ["python", "run.py"]

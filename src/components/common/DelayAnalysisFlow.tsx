@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import type { PurchaseOrder, DelayCategory, ProductLine } from '../../types';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, ShieldAlert, Sparkles, Zap, Layers, Package } from 'lucide-react';
-import { getDaysDifference } from '../../services/calculationEngine';
+import { getDaysDifference, addDays } from '../../services/calculationEngine';
 
 interface DelayAnalysisFlowProps {
   po: PurchaseOrder;

@@ -338,7 +338,7 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
     if (msIndex < 0) return;
 
     if (markComplete) {
-      const effectiveCompDate = (stageKey === 'material_receipt' || key === 'material_receipt')
+      const effectiveCompDate = (stageKey === 'sub_supplier_po' || key === 'sub_supplier_po')
         ? (formData.receivedDate || formData.endDate || todayStr)
         : (formData.endDate || todayStr);
       const delayReasonToUse = formData.delayReason.trim() || undefined;
@@ -383,7 +383,7 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
         // CORB complete recorded. Ready for PM Baseline Review.
       }
     } else {
-      const effectiveStartDate = (stageKey === 'material_receipt' || key === 'material_receipt')
+      const effectiveStartDate = (stageKey === 'sub_supplier_po' || key === 'sub_supplier_po')
         ? (formData.orderedDate || formData.startDate || todayStr)
         : (formData.startDate || todayStr);
       const delayReasonToUse = formData.delayReason.trim() || undefined;
@@ -448,8 +448,8 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
 
     // Initial date: auto-fill planned/forecast start date
     const defaultDate = mode === 'start'
-      ? (stageKey === 'material_receipt' ? defOrder : (ms?.actualStartDate || effectivePlannedStart))
-      : (stageKey === 'material_receipt' ? defRec : (ms?.actualEndDate || ms?.forecastEndDate || ms?.committedBaselineEndDate || todayStr));
+      ? (stageKey === 'sub_supplier_po' ? defOrder : (ms?.actualStartDate || effectivePlannedStart))
+      : (stageKey === 'sub_supplier_po' ? defRec : (ms?.actualEndDate || ms?.forecastEndDate || ms?.committedBaselineEndDate || todayStr));
 
     setBatchModal({
       isOpen: true,
@@ -509,7 +509,7 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
       ? (sampleMat?.receivedDate || defaultBatchDate)
       : (sampleMat?.receivedDate || '');
 
-    const initialDate = stageKey === 'material_receipt'
+    const initialDate = stageKey === 'sub_supplier_po'
       ? (mode === 'start' ? defOrder : defReceived)
       : defaultBatchDate;
 
@@ -537,7 +537,7 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
 
     setErrorMessage(null);
     const targetPO = batchModal.po;
-    const isMaterialReceipt = stageKey === 'material_receipt';
+    const isMaterialReceipt = stageKey === 'sub_supplier_po';
     const eventType = batchModal.mode;
     const eventDate = isMaterialReceipt
       ? (eventType === 'complete' ? (batchModal.receivedDate || batchModal.date) : (batchModal.orderedDate || batchModal.date))
@@ -587,7 +587,7 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
 
       let newDelayFormed = 0;
 
-      if (stageKey === 'material_receipt') {
+      if (stageKey === 'sub_supplier_po') {
         const mat = line.materials?.find(m => m.isCriticalPath) || line.materials?.[0];
         const lineLead = (mat && typeof mat.leadTimeDays === 'number' && mat.leadTimeDays > 0)
           ? mat.leadTimeDays
@@ -1343,7 +1343,7 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
                               let msRevStart = canonical.revisedStart;
                               let msRevEnd = canonical.revisedEnd;
 
-                              if (stageKey === 'material_receipt') {
+                              if (stageKey === 'sub_supplier_po') {
                                 if (formData.orderedDate) {
                                   msRevStart = formData.orderedDate;
                                   msRevEnd = formData.expectedDate || (msRevStart ? addDays(msRevStart, Math.max(0, msPlanDuration - 1)) : canonical.revisedEnd);
@@ -1387,15 +1387,15 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
                                     </div>
                                   </div>
 
-                                  {stageKey === 'material_receipt' ? (
+                                  {stageKey === 'sub_supplier_po' ? (
                                     <div className="p-3 bg-emerald-50/70 border border-emerald-200/90 rounded-xl space-y-3">
                                       <div className="flex items-center justify-between text-xs font-bold text-emerald-950 uppercase tracking-wider font-mono">
                                         <span className="flex items-center gap-1.5">
                                           <PackageCheck className="w-4 h-4 text-emerald-700" />
-                                          Raw Material Procurement & Goods Receipt (GRN)
+                                          Sub-Supplier PO &amp; Raw Material Procurement (Bill / GRN)
                                         </span>
                                         <span className="text-[10px] text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded font-mono font-bold">
-                                          Stage 7 GRN
+                                          Stage 6 Sub-Supplier PO
                                         </span>
                                       </div>
 
@@ -1563,10 +1563,10 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
                                   )}
 
                                   {(() => {
-                                    const effectiveCompDate = stageKey === 'material_receipt'
+                                    const effectiveCompDate = stageKey === 'sub_supplier_po'
                                       ? (formData.receivedDate || formData.endDate)
                                       : formData.endDate;
-                                    const targetLimitForForm = stageKey === 'material_receipt'
+                                    const targetLimitForForm = stageKey === 'sub_supplier_po'
                                       ? (formData.expectedDate || msRevEnd || bEnd)
                                       : (msRevEnd || bEnd);
 
@@ -2030,7 +2030,7 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
                               setBatchModal(prev => ({
                                 ...prev,
                                 selectedLineIds: nextSelectedIds,
-                                expectedDate: stageKey === 'material_receipt' ? newExpected : prev.expectedDate
+                                expectedDate: stageKey === 'sub_supplier_po' ? newExpected : prev.expectedDate
                               }));
                             }}
                             className="rounded text-emerald-600 focus:ring-emerald-500"
@@ -2062,7 +2062,7 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
 
                 const msPlanStart = selectedMs?.committedBaselineStartDate || batchModal.po.poDate;
                 const msPlanEnd = selectedMs?.committedBaselineEndDate || batchModal.po.committedDeliveryDate;
-                const msPlanDuration = stageKey === 'material_receipt'
+                const msPlanDuration = stageKey === 'sub_supplier_po'
                   ? selectedLeadTime
                   : (selectedMs?.committedDurationDays || (msPlanStart && msPlanEnd ? (getDaysDifference(msPlanStart, msPlanEnd) + 1) : 1));
 
@@ -2112,16 +2112,16 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
 
                 return (
                   <div>
-                    {stageKey === 'material_receipt' ? (
+                    {stageKey === 'sub_supplier_po' ? (
                       <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-3 mb-3">
                         <div className="text-xs font-bold text-emerald-950 uppercase tracking-wider font-mono flex items-center justify-between">
                           <span className="flex items-center gap-1.5">
                             <PackageCheck className="w-4 h-4 text-emerald-700" />
-                            Stores Raw Material Receipt & GRN Verification
+                            Sub-Supplier PO &amp; Raw Material Verification
                           </span>
                           <div className="flex items-center gap-1.5">
                             <span className="text-[10px] text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded font-mono font-bold">
-                              Stage 7 (GRN)
+                              Stage 6 (Sub-Supplier PO)
                             </span>
                             <span className="text-[10px] text-blue-800 bg-blue-100 border border-blue-300 px-2 py-0.5 rounded font-mono font-bold">
                               Lead Time: {selectedLeadTime}d ({selectedLine?.productName})
@@ -2384,7 +2384,7 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
                   let resolvedDelay = 0;
                   let netRemainingDelay = 0;
 
-                  if (stageKey === 'material_receipt') {
+                  if (stageKey === 'sub_supplier_po') {
                     const mat = l.materials?.find(m => m.isCriticalPath) || l.materials?.[0];
                     const lineLead = (mat && typeof mat.leadTimeDays === 'number' && mat.leadTimeDays > 0)
                       ? mat.leadTimeDays

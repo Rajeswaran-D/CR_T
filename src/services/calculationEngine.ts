@@ -480,8 +480,8 @@ export function calculateMilestonesFromBOM(params: {
   const defaultBOMDurations: Record<string, number> = {
     bom_release: 4,
     wo_release: 2,
-    sub_supplier_po: 3,
-    material_receipt: rawMaterialLeadTime > 0 ? rawMaterialLeadTime : 14,
+    sub_supplier_po: rawMaterialLeadTime > 0 ? rawMaterialLeadTime : 14,
+    material_receipt: 3,
     machining: 14,
     assembly: 5,
     fg: 2,
@@ -517,7 +517,7 @@ export function calculateMilestonesFromBOM(params: {
     }
     const existingMs = milestones.find(m => m.key === key);
     if (existingMs && existingMs.committedDurationDays > 0) {
-      return (key === 'material_receipt' || key === 'raw_material') && rawMaterialLeadTime > 0
+      return (key === 'sub_supplier_po' || key === 'raw_material') && rawMaterialLeadTime > 0
         ? Math.max(existingMs.committedDurationDays, rawMaterialLeadTime)
         : existingMs.committedDurationDays;
     }
@@ -530,7 +530,7 @@ export function calculateMilestonesFromBOM(params: {
   if (autoFit !== false && deliveryDate && isValidDateString(deliveryDate) && deliveryDate > bomStart) {
     const totalTargetDays = getDaysDifference(bomStart, deliveryDate) + 1;
     if (totalTargetDays >= BOM_STAGE_KEYS.length) {
-      const matIdx = BOM_STAGE_KEYS.indexOf('material_receipt');
+      const matIdx = BOM_STAGE_KEYS.indexOf('sub_supplier_po');
       const protectedMatDuration = (matIdx >= 0 && rawMaterialLeadTime > 0)
         ? Math.min(rawMaterialLeadTime, Math.max(1, totalTargetDays - (BOM_STAGE_KEYS.length - 1)))
         : 0;
@@ -666,8 +666,8 @@ export function buildTemplateSchedule(params: {
       { milestoneKey: 'pm_baseline', milestoneName: '3. Baseline Review & Planning', durationDays: 1 },
       { milestoneKey: 'bom_release', milestoneName: '4. BOM Release', durationDays: 4 },
       { milestoneKey: 'wo_release', milestoneName: '5. Work Order Release', durationDays: 2 },
-      { milestoneKey: 'sub_supplier_po', milestoneName: '6. Sub-Supplier PO', durationDays: 3 },
-      { milestoneKey: 'material_receipt', milestoneName: '7. Material Receipt (GRN)', durationDays: 14 },
+      { milestoneKey: 'sub_supplier_po', milestoneName: '6. Sub-Supplier PO', durationDays: 14 },
+      { milestoneKey: 'material_receipt', milestoneName: '7. Material Receipt (GRN)', durationDays: 3 },
       { milestoneKey: 'machining', milestoneName: '8. Machining', durationDays: 14 },
       { milestoneKey: 'assembly', milestoneName: '9. Assembly', durationDays: 5 },
       { milestoneKey: 'fg', milestoneName: '10. FG', durationDays: 2 },

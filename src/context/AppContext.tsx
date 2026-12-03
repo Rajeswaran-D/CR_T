@@ -464,8 +464,8 @@ const ALIGNED_14_STAGES = [
   { key: 'pm_baseline', name: '3. Baseline Review & Planning', durationDays: 3 },
   { key: 'bom_release', name: '4. BOM Release', durationDays: 4 },
   { key: 'wo_release', name: '5. Work Order Release', durationDays: 2 },
-  { key: 'sub_supplier_po', name: '6. Sub-Supplier PO', durationDays: 3 },
-  { key: 'material_receipt', name: '7. Material Receipt (GRN)', durationDays: 14 },
+  { key: 'sub_supplier_po', name: '6. Sub-Supplier PO', durationDays: 14 },
+  { key: 'material_receipt', name: '7. Material Receipt (GRN)', durationDays: 3 },
   { key: 'machining', name: '8. Machining', durationDays: 14 },
   { key: 'assembly', name: '9. Assembly', durationDays: 5 },
   { key: 'fg', name: '10. FG', durationDays: 2 },
@@ -502,7 +502,7 @@ function repairMilestonesTo14Aligned(
       // gaps or out-of-order anchors, and regenerating them changes the Excel plan.
       const isCorb = def.key === 'corb_release';
       const msStart = isCorb ? '' : (existing.committedBaselineStartDate || (idx === 0 ? start : runningChainDate));
-      const isMatStage = def.key === 'material_receipt' || def.key === 'raw_material';
+      const isMatStage = def.key === 'sub_supplier_po' || def.key === 'raw_material';
       const baseDur = isCorb ? 0 : (isMatStage && rawMaterialLeadTime > 0
         ? Math.max(existing.committedDurationDays || def.durationDays, rawMaterialLeadTime)
         : Math.max(1, existing.committedDurationDays || def.durationDays));
@@ -740,7 +740,7 @@ function applyMaterialProgress(line: ProductLine): ProductLine {
   const lastReceivedDate = receivedMaterials.map(m => m.receivedDate!).sort().slice(-1)[0];
 
   const milestones = line.milestones.map(ms => {
-    if (ms.key === 'material_receipt' || ms.key === 'raw_material') {
+    if (ms.key === 'sub_supplier_po' || ms.key === 'raw_material') {
       const isCompleted = allReceived && (allPassed || materials.length === 0);
       const isStarted = receivedMaterials.length > 0 || Boolean(firstOrderedDate);
       return {
@@ -1342,7 +1342,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const baselineStart = ms.committedBaselineStartDate;
       const baselineEnd = ms.committedBaselineEndDate;
 
-      const isMaterialStage = ms.key === 'material_receipt';
+      const isMaterialStage = ms.key === 'sub_supplier_po';
       const criticalMat = line.materials?.find(m => m.isCriticalPath) || line.materials?.[0];
       const matLeadTime = (criticalMat && typeof criticalMat.leadTimeDays === 'number' && criticalMat.leadTimeDays > 0)
         ? criticalMat.leadTimeDays
@@ -1588,9 +1588,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           updatedMsList = cascadeNextMilestoneStart(updatedMsList, currentMsIndex, item.eventDate, item.user);
         }
 
-        // Update line materials if material receipt data provided
+        // Update line materials if sub-supplier PO / material procurement data provided
         let updatedMaterials = l.materials;
-        if ((item.milestoneKey === 'material_receipt' || item.milestoneKey === 'raw_material') && l.materials && l.materials.length > 0) {
+        if ((item.milestoneKey === 'sub_supplier_po' || item.milestoneKey === 'raw_material') && l.materials && l.materials.length > 0) {
           updatedMaterials = l.materials.map(mat => ({
             ...mat,
             orderedDate: item.orderedDate || mat.orderedDate || (item.eventType === 'start' ? item.eventDate : undefined),

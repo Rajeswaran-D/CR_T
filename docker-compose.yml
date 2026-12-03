@@ -8,21 +8,20 @@ services:
     ports:
       - "${PORT:-5000}:5000"
     environment:
-      - NODE_ENV=production
       - PORT=${PORT:-5000}
       - MYSQL_HOST=${MYSQL_HOST:-db}
       - MYSQL_PORT=${MYSQL_PORT:-3306}
-      - MYSQL_DATABASE=${MYSQL_DATABASE:-cft_tracker}
+      - MYSQL_DATABASE=${MYSQL_DATABASE:-circor_e2e_dev}
       - MYSQL_USER=${MYSQL_USER:-cft_app}
       - MYSQL_PASSWORD=${MYSQL_PASSWORD:-cft_secret_password}
-      - VITE_STORAGE_PROVIDER=${VITE_STORAGE_PROVIDER:-organization-api}
+      - VITE_STORAGE_PROVIDER=${VITE_STORAGE_PROVIDER:-local}
       - VITE_STORAGE_API_BASE_URL=${VITE_STORAGE_API_BASE_URL:-/api}
-      - VITE_ORGANIZATION_ID=${VITE_ORGANIZATION_ID:-circor-org}
+      - VITE_ORGANIZATION_ID=${VITE_ORGANIZATION_ID:-circor-flow-technologies}
     depends_on:
       db:
         condition: service_healthy
     volumes:
-      - cft_app_data:/root
+      - cft_app_data:/data
 
   db:
     image: mysql:8.0
@@ -30,7 +29,7 @@ services:
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_secret_password}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-cft_tracker}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-circor_e2e_dev}
       MYSQL_USER: ${MYSQL_USER:-cft_app}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-cft_secret_password}
     ports:

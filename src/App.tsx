@@ -151,7 +151,7 @@ const MainAppContent: React.FC = () => {
             <MilestoneModuleView stageKey="wo_release" stageTitle="5. Work Order (WO) Release" stageOrder={5} responsibleRole="Planner (WO Release)" description="Issue Work Orders, define shop-floor routing, planned quantities, and start/end dates." />
           )}
           {activeModule === "6. Sub-Supplier PO" && (
-            <MilestoneModuleView stageKey="sub_supplier_po" stageTitle="6. Sub-Supplier PO" stageOrder={6} responsibleRole="SCM (Sub-Supplier PO)" description="Issue sub-supplier purchase orders for specialized forging, casting, and raw material procurement." />
+            <MilestoneModuleView stageKey="sub_supplier_po" stageTitle="6. Sub-Supplier PO" stageOrder={6} responsibleRole="SCM (Sub-Supplier PO)" description="Issue sub-supplier purchase orders, record raw material procurement & bill/GRN details, track delivery dates, and verify quality inspection clearance." />
           )}
           {activeModule === "7. Material Incoming Receipt" && (
             <MilestoneModuleView 
@@ -159,7 +159,7 @@ const MainAppContent: React.FC = () => {
               stageTitle="7. Material Incoming Receipt" 
               stageOrder={7} 
               responsibleRole="Stores (Material Receipt)" 
-              description="Record goods receipt notes (GRN), track raw material delivery dates, verify quality inspection clearance, and complete stage milestones." 
+              description="Record incoming material receipt start and completion dates and complete stage milestones." 
             />
           )}
           {activeModule === "8. Machining & Fabrication" && (

@@ -39,6 +39,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const line1 = po.productLines[0];
+  const masterMilestones = line1?.milestones || [];
   const corbMs = line1?.milestones.find(m => m.key === 'corb_release');
   const corbEndDate = corbMs?.actualEndDate || corbMs?.committedBaselineEndDate || po.poDate || todayLocal();
   const corbIsCompleted = Boolean(corbMs?.actualEndDate) && corbMs?.status === 'Completed';
