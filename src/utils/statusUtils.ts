@@ -83,10 +83,10 @@ export function getPOManufacturingStatus(po: PurchaseOrder): POStatusSummary {
     const msList = pLine.milestones || [];
     const lineVar = Math.max(0, typeof pLine.overallVarianceDays === 'number' ? pLine.overallVarianceDays : 0);
     
-    // Check final milestone of line
+    // Check final milestone of line against its approved committed baseline end date
     const lastMs = msList[msList.length - 1];
     const lastMsVar = lastMs ? Math.max(0, typeof lastMs.varianceDays === 'number' ? lastMs.varianceDays : 0) : 0;
-    const lastMsBaseEnd = po.committedDeliveryDate || lastMs?.committedBaselineEndDate;
+    const lastMsBaseEnd = lastMs?.committedBaselineEndDate || po.committedDeliveryDate;
     const lastMsDiff = (lastMs?.actualEndDate && lastMsBaseEnd && lastMs.actualEndDate > lastMsBaseEnd)
       ? getDaysDifference(lastMsBaseEnd, lastMs.actualEndDate)
       : 0;
@@ -113,14 +113,23 @@ export function getPOManufacturingStatus(po: PurchaseOrder): POStatusSummary {
         return end && end > latest ? end : latest;
       }, '')
     : '';
+  const maxBaselineLineEnd = (po.productLines && po.productLines.length > 0)
+    ? po.productLines.reduce((latest, l) => {
+        const lastMs = (l.milestones || []).slice(-1)[0];
+        const end = lastMs?.committedBaselineEndDate;
+        if (!latest) return end || '';
+        return end && end > latest ? end : latest;
+      }, '')
+    : '';
+  const baselineTargetEnd = maxBaselineLineEnd || po.committedDeliveryDate;
   const effectiveRevisedDeliveryDate = maxFinalLineEnd || po.revisedDeliveryDate;
 
-  const poDateDiff = (effectiveRevisedDeliveryDate && po.committedDeliveryDate && effectiveRevisedDeliveryDate > po.committedDeliveryDate)
-    ? getDaysDifference(po.committedDeliveryDate, effectiveRevisedDeliveryDate)
+  const poDateDiff = (effectiveRevisedDeliveryDate && baselineTargetEnd && effectiveRevisedDeliveryDate > baselineTargetEnd)
+    ? getDaysDifference(baselineTargetEnd, effectiveRevisedDeliveryDate)
     : 0;
 
-  const actualDeliveryDiff = (po.actualDeliveryDate && po.committedDeliveryDate && po.actualDeliveryDate > po.committedDeliveryDate)
-    ? getDaysDifference(po.committedDeliveryDate, po.actualDeliveryDate)
+  const actualDeliveryDiff = (po.actualDeliveryDate && baselineTargetEnd && po.actualDeliveryDate > baselineTargetEnd)
+    ? getDaysDifference(baselineTargetEnd, po.actualDeliveryDate)
     : 0;
 
   // Milestone schedule variance is the authoritative source of truth for manufacturing delays.
@@ -211,11 +220,17 @@ export function getPOManufacturingStatus(po: PurchaseOrder): POStatusSummary {
     : (isDelayed ? Math.max(totalCalculatedDelay, activeMilestoneVariance) : 0);
 
   // Delayed stage name matches the actual stage where the delay originated (only if order is delayed)
+  const formatLineStageName = (msKey: string, targetLine: typeof line) => {
+    const baseName = getStageFriendlyName(msKey, targetLine);
+    return po.productLines.length > 1 && targetLine?.lineNumber
+      ? `${targetLine.lineNumber}: ${baseName}`
+      : baseName;
+  };
   const delayedStageName = (delayDays > 0 && rootDelayEntry && rootDelayEntry.varianceDays > 0)
-    ? getStageFriendlyName(rootDelayEntry.milestone.key, rootDelayEntry.line)
+    ? formatLineStageName(rootDelayEntry.milestone.key, rootDelayEntry.line)
     : (delayDays > 0 && activeMilestone && (activeMilestone.actualStartDate || activeMilestone.actualEndDate)
-      ? getStageFriendlyName(activeMilestone.key, line)
-      : (delayDays > 0 && delayOriginEntries[0] ? getStageFriendlyName(delayOriginEntries[0].milestone.key, delayOriginEntries[0].line) : undefined));
+      ? formatLineStageName(activeMilestone.key, line)
+      : (delayDays > 0 && delayOriginEntries[0] ? formatLineStageName(delayOriginEntries[0].milestone.key, delayOriginEntries[0].line) : undefined));
 
   const delayReason = delayDays > 0
     ? ((rootDelayEntry?.delayReason && !rootDelayEntry.delayReason.startsWith('Inherited'))

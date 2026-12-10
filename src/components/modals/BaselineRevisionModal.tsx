@@ -205,13 +205,36 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
     }));
 
   const targetDeliveryDate = po.committedDeliveryDate;
+  const allLinesMaxDeliveryDate = po.productLines.reduce((latest, pLine) => {
+    const lineDurations: { [key: string]: number } = {};
+    pLine.milestones.forEach(ms => {
+      if (ms.key !== 'po_from_customer' && ms.key !== 'corb_release') {
+        const val = durationChanges[`${pLine.id}_${ms.key}`];
+        lineDurations[ms.key] = val !== undefined ? val : ms.committedDurationDays;
+      }
+    });
+    const lineCorbMs = pLine.milestones.find(m => m.key === 'corb_release');
+    const lineCorbEnd = lineCorbMs?.actualEndDate || lineCorbMs?.committedBaselineEndDate || corbEndDate;
+    const { calculatedDeliveryDate: lineEnd } = calculateMilestonesFromBOM({
+      milestones: pLine.milestones,
+      poDate: po.poDate || today,
+      corbEndDate: baselineStartDate !== corbEndDate ? baselineStartDate : lineCorbEnd,
+      deliveryDate: po.committedDeliveryDate,
+      materials: pLine.materials,
+      customDurations: lineDurations,
+      autoFit: !isManualMode
+    });
+    return (!latest || (lineEnd && lineEnd > latest)) ? (lineEnd || latest) : latest;
+  }, masterCalculatedDeliveryDate);
+
+  const effectiveOverrunCheckDate = allLinesMaxDeliveryDate || masterCalculatedDeliveryDate;
   const isDateExceeded = Boolean(
     targetDeliveryDate &&
-    masterCalculatedDeliveryDate &&
-    masterCalculatedDeliveryDate > targetDeliveryDate
+    effectiveOverrunCheckDate &&
+    effectiveOverrunCheckDate > targetDeliveryDate
   );
   const overrunDays = isDateExceeded ? (
-    Math.max(0, Math.round((new Date(masterCalculatedDeliveryDate).getTime() - new Date(targetDeliveryDate).getTime()) / (1000 * 60 * 60 * 24)))
+    Math.max(0, Math.round((new Date(effectiveOverrunCheckDate).getTime() - new Date(targetDeliveryDate).getTime()) / (1000 * 60 * 60 * 24)))
   ) : 0;
   const isScheduleOverrun = isDateExceeded;
 
@@ -288,7 +311,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
       reason: finalReason,
       docRef: `BL-REV-${nextRevNum}-${today.replace(/-/g, '')}`,
       user: `${activeRole} User`,
-      baselineStartDate,
+      baselineStartDate: (isInitialApproval || baselineStartDate !== corbEndDate) ? baselineStartDate : undefined,
       changes: changesList,
       autoFit: !isManualMode,
       milestoneFlows: flowMode === 'custom'

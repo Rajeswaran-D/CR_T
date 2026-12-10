@@ -1600,7 +1600,11 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
                                       <div className="flex items-center justify-between">
                                         <div className="flex items-center gap-1.5 font-bold text-amber-900">
                                           <AlertTriangle className="w-4 h-4 text-amber-600" />
-                                          <span>Schedule Delay Detected (+{cardDelayDays}d late vs baseline target)</span>
+                                          <span>
+                                            {activeInheritedDelay > 0 && cardDelayDays <= activeInheritedDelay
+                                              ? `Inherited Schedule Shift (+${cardDelayDays}d from previous stage — 0d new delay here)`
+                                              : `Schedule Delay Detected (+${cardDelayDays}d late vs baseline target)`}
+                                          </span>
                                         </div>
                                         {(() => {
                                           const netInheritedDelay = activeInheritedDelay;

@@ -532,10 +532,10 @@ export function calculateMilestonesFromBOM(params: {
     if (totalTargetDays >= BOM_STAGE_KEYS.length) {
       const matIdx = BOM_STAGE_KEYS.indexOf('sub_supplier_po');
       const protectedMatDuration = (matIdx >= 0 && rawMaterialLeadTime > 0)
-        ? Math.min(rawMaterialLeadTime, Math.max(1, totalTargetDays - (BOM_STAGE_KEYS.length - 1)))
+        ? rawMaterialLeadTime
         : 0;
 
-      if (matIdx >= 0 && protectedMatDuration > 0) {
+      if (matIdx >= 0 && protectedMatDuration > 0 && totalTargetDays >= protectedMatDuration + (BOM_STAGE_KEYS.length - 1)) {
         const nonMatRawDays = rawDurations.reduce((sum, d, idx) => idx === matIdx ? sum : sum + d, 0);
         const remainingTargetDays = Math.max(BOM_STAGE_KEYS.length - 1, totalTargetDays - protectedMatDuration);
         let allocatedNonMatDays = 0;
@@ -818,6 +818,9 @@ export function recalculateProductLine(
         forecastEnd = criticalMat.expectedDate;
       } else if (maxMaterialArrivalDate && maxMaterialArrivalDate > forecastEnd) {
         forecastEnd = maxMaterialArrivalDate;
+      }
+      if (forecastEnd < forecastStart) {
+        forecastEnd = forecastStart;
       }
     }
 
@@ -1124,18 +1127,19 @@ export function getMilestoneRevisedDates(
       ? addDays(prevMilestone.committedBaselineEndDate, prevMilestone.varianceDays)
       : undefined
   );
+  const prevChainStart = prevEffectiveEnd ? addDays(prevEffectiveEnd, 1) : undefined;
 
   // Revised Start:
   // 1. If actualStartDate exists and is later than baselineStart, use actualStartDate.
   // 2. Otherwise if forecastStartDate exists and is later than baselineStart, use forecastStartDate as single source of truth.
-  // 3. Otherwise if previous stage ends after baselineStart, shift start to previous stage end.
+  // 3. Otherwise if previous stage ends on/after baselineStart, shift start to day after previous stage end.
   // 4. Otherwise use baselineStart.
   let revisedStart = (ms.actualStartDate && (!baselineStart || ms.actualStartDate > baselineStart)) ? ms.actualStartDate : '';
   if (!revisedStart) {
     if (ms.forecastStartDate && baselineStart && ms.forecastStartDate > baselineStart) {
       revisedStart = ms.forecastStartDate;
-    } else if (baselineStart && prevEffectiveEnd && prevEffectiveEnd > baselineStart) {
-      revisedStart = prevEffectiveEnd;
+    } else if (baselineStart && prevChainStart && prevChainStart > baselineStart) {
+      revisedStart = prevChainStart;
     } else {
       revisedStart = baselineStart || ms.forecastStartDate || ms.actualStartDate || '';
     }

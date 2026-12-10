@@ -87,12 +87,8 @@ function extractLineDelayFlow(po: PurchaseOrder, line: ProductLine): {
       : undefined;
 
     const plannedStart = ms.committedBaselineStartDate || po.poDate;
-    const plannedEnd = (isMaterialStage && criticalMat?.expectedDate)
-      ? criticalMat.expectedDate
-      : (ms.committedBaselineEndDate || po.committedDeliveryDate);
-    const plannedDuration = (isMaterialStage && criticalMat?.leadTimeDays)
-      ? criticalMat.leadTimeDays
-      : (ms.committedDurationDays || 1);
+    const plannedEnd = ms.committedBaselineEndDate || po.committedDeliveryDate;
+    const plannedDuration = ms.committedDurationDays || 1;
 
     const actualStart = ms.actualStartDate || ms.forecastStartDate;
     const actualEnd = ms.actualEndDate || ms.forecastEndDate;
