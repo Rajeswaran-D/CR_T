@@ -176,6 +176,7 @@ export const ProductCatalogModule: React.FC = () => {
   };
 
   const syncCriticalPathFlag = (updated: MaterialFormItem[]) => {
+    if (updated.length === 0) return [];
     const maxDays = Math.max(...updated.map(getMaterialDays), 1);
     return updated.map(m => ({
       ...m,
@@ -204,22 +205,6 @@ export const ProductCatalogModule: React.FC = () => {
   };
 
   const handleRemoveMaterial = (id: string) => {
-    if (materials.length <= 1) {
-      setMaterials([
-        {
-          id: `mat-${Date.now()}`,
-          itemCode: '',
-          description: '',
-          supplierName: '',
-          qty: 1,
-          unit: 'Pcs',
-          leadTimeValue: 14,
-          leadTimeUnit: 'Days',
-          isCriticalPath: true
-        }
-      ]);
-      return;
-    }
     setMaterials(prev => syncCriticalPathFlag(prev.filter(m => m.id !== id)));
   };
 
@@ -473,7 +458,12 @@ export const ProductCatalogModule: React.FC = () => {
       </div>
 
       <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
-        {materials.map((mat, idx) => (
+        {materials.length === 0 ? (
+          <div className="p-4 bg-white border border-dashed border-slate-300 rounded-xl text-center text-xs text-slate-500">
+            No raw materials added. Click <strong>+ Add Another Raw Material</strong> above if this product requires raw material BOM items.
+          </div>
+        ) : (
+        materials.map((mat, idx) => (
           <div key={mat.id} className={`p-3.5 bg-white border rounded-xl space-y-2.5 shadow-2xs transition-colors ${mat.isCriticalPath ? 'border-rose-300 ring-1 ring-rose-200' : 'border-slate-200'}`}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -489,16 +479,14 @@ export const ProductCatalogModule: React.FC = () => {
                   </span>
                 )}
               </div>
-              {materials.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => handleRemoveMaterial(mat.id)}
-                  className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded cursor-pointer transition-colors"
-                  title="Remove this raw material"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => handleRemoveMaterial(mat.id)}
+                className="px-2 py-1 text-[11px] font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200 rounded-lg cursor-pointer transition-colors flex items-center gap-1"
+                title="Delete this raw material"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete
+              </button>
             </div>
 
             <div className="grid grid-cols-12 gap-3">
@@ -593,7 +581,8 @@ export const ProductCatalogModule: React.FC = () => {
               </div>
             </div>
           </div>
-        ))}
+        ))
+        )}
       </div>
     </div>
   );
