@@ -56,7 +56,6 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
   const [step, setStep] = useState<Step>("details");
   const [customerName, setCustomerName] = useState("");
   const [customPoNumber, setCustomPoNumber] = useState("");
-  const [customerPoRef, setCustomerPoRef] = useState("");
   const [bookedAmount, setBookedAmount] = useState("");
   const [lines, setLines] = useState<ProductLineInput[]>([emptyLine()]);
   const [expandedPO, setExpandedPO] = useState<string | null>(null);
@@ -102,7 +101,6 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
     setStep("details");
     setCustomerName("");
     setCustomPoNumber("");
-    setCustomerPoRef("");
     setBookedAmount("");
     setCommittedDeliveryDate("");
     setIsLd(false);
@@ -291,7 +289,7 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
     const result = createPurchaseOrder({
       poNumber: customPoNumber.trim(),
       customerName: customerName.trim(),
-      customerPoRef: customerPoRef.trim() || `PO-REF-${Date.now()}`,
+      customerPoRef: `PO-REF-${Date.now()}`,
       poDate: poStartDate,
       bookedAmount: cleanAmount !== undefined && !isNaN(cleanAmount) ? cleanAmount : undefined,
       contractReviewRef: `CR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -452,10 +450,6 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
                         <span className="text-slate-400">Unique PO Identifier required</span>
                       )}
                     </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Customer PO Reference</label>
-                    <input value={customerPoRef} onChange={(e) => setCustomerPoRef(e.target.value)} placeholder="e.g. PO-4500981223" className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-emerald-500 bg-white" />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">Booked Amount ($)</label>
@@ -717,7 +711,6 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
                     <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">
                       <div className="flex justify-between"><span className="text-slate-500">PO Number</span><span className="font-mono font-bold text-emerald-900">{customPoNumber}</span></div>
                       <div className="flex justify-between"><span className="text-slate-500">Customer</span><span className="font-semibold text-slate-900">{customerName}</span></div>
-                      {customerPoRef && <div className="flex justify-between"><span className="text-slate-500">Cust. PO Ref</span><span className="font-mono text-slate-700">{customerPoRef}</span></div>}
                       {bookedAmount && (
                         <div className="flex justify-between">
                           <span className="text-slate-500">Booked Amount</span>
