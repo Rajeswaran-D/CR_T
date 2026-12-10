@@ -1,0 +1,174 @@
+[
+  {
+    "bugId": "BUG-1",
+    "severity": "High",
+    "category": "security",
+    "file": "backend/mysql_adapter.py",
+    "lines": "449-452",
+    "claim": "load_orders_from_db and load_audit_logs_from_db hardcode OR organization_id = 'local-development' OR organization_id = 'circor-flow-technologies', leaking those tenants' purchase orders and audit logs to any other X-Organization-Id.",
+    "evidence": "backend/mysql_adapter.py:450 executes \"SELECT * FROM purchase_orders WHERE organization_id = %s OR organization_id = 'local-development' OR organization_id = 'circor-flow-technologies' ORDER BY po_date DESC\"; backend/mysql_adapter.py:954 does the same for audit_logs.",
+    "runtimeTrigger": "GET /api/orders or GET /api/shared-state with header X-Organization-Id: other-tenant returns rows owned by local-development and circor-flow-technologies.",
+    "crossReferences": [
+      "backend/mysql_adapter.py:953-956",
+      "backend/main.py:441-452",
+      "backend/security.py:64-89"
+    ],
+    "confidenceScore": 95,
+    "confidenceLabel": "high",
+    "stride": "InfoDisclosure",
+    "cwe": "CWE-639"
+  },
+  {
+    "bugId": "BUG-2",
+    "severity": "Critical",
+    "category": "data-integrity",
+    "file": "backend/main.py",
+    "lines": "423-434",
+    "claim": "When MySQL is configured but unreachable or a SQL write fails, write endpoints silently fall back to in-memory state and return HTTP 204/201/200 as if persisted to MySQL.",
+    "evidence": "backend/main.py:267-296 _sync_state_to_mysql returns False on DB connection failure or exception. put_shared_state (423-434) writes to memory and returns 204; create_order (513-522) returns 201; update_order (555-556), create_product (664-677), create_audit_log (737-749), create_template (813-826), update_config (868-878), and create_cancellation (918-930) all swallow DB errors and return success.",
+    "runtimeTrigger": "Stop MySQL while MYSQL_HOST/USER/PASSWORD/DATABASE are set, then send PUT /api/shared-state or POST /api/orders -> receives 204/201 despite zero DB persistence.",
+    "crossReferences": [
+      "backend/main.py:253-301",
+      "backend/main.py:512-522",
+      "server/server.ts:261-308"
+    ],
+    "confidenceScore": 96,
+    "confidenceLabel": "high"
+  },
+  {
+    "bugId": "BUG-3",
+    "severity": "High",
+    "category": "security",
+    "file": "backend/security.py",
+    "lines": "64-71",
+    "claim": "validate_org silently defaults missing X-Organization-Id headers to DEFAULT_ORG_ID ('circor-flow-technologies') instead of failing closed, and authentication is disabled unless ORG_API_KEYS/CFT_REQUIRE_AUTH are explicitly set.",
+    "evidence": "backend/security.py:66 sets org_id = x_organization_id or DEFAULT_ORG_ID, whereas server/security.ts:65-71 rejects missing headers with HTTP 400.",
+    "runtimeTrigger": "Any unauthenticated request to GET /api/orders or PUT /api/shared-state without X-Organization-Id reads/writes the circor-flow-technologies tenant.",
+    "crossReferences": [
+      "backend/security.py:64-89",
+      "server/security.ts:65-93"
+    ],
+    "confidenceScore": 92,
+    "confidenceLabel": "high",
+    "stride": "ElevationOfPrivilege",
+    "cwe": "CWE-287"
+  },
+  {
+    "bugId": "BUG-4",
+    "severity": "High",
+    "category": "api-contract",
+    "file": "backend/main.py",
+    "lines": "680-693",
+    "claim": "DELETE /api/products/{product_id} only removes the product from in-memory fallback state and never deletes it from MySQL product_catalog.",
+    "evidence": "backend/main.py:680-693 filters mem['cft_products'] and returns 204 without calling get_connection() or executing DELETE FROM product_catalog.",
+    "runtimeTrigger": "With MySQL connected, call DELETE /api/products/<id> -> returns 204, but subsequent GET /api/products still returns the product from MySQL.",
+    "crossReferences": [
+      "backend/main.py:616-677",
+      "backend/mysql_adapter.py:749-760"
+    ],
+    "confidenceScore": 96,
+    "confidenceLabel": "high"
+  },
+  {
+    "bugId": "BUG-5",
+    "severity": "High",
+    "category": "data-integrity",
+    "file": "backend/db.py",
+    "lines": "147-218",
+    "claim": "In-memory fallback state and deleted-order tombstones are stored in a single global dictionary without organization_id scoping, causing cross-tenant overwrites in fallback mode and cross-tenant tombstone collisions.",
+    "evidence": "backend/db.py:107 declares global _memory_state; update_memory_state (151-153) and main.py:426-431 overwrite mem['cft_pos'] without keying by org_id; tombstone_order (192-197) keys __deleted_order_ids__ only by order_id.",
+    "runtimeTrigger": "In fallback mode, Org A sends PUT /api/shared-state with cft_pos -> Org B GET /api/shared-state receives Org A's orders.",
+    "crossReferences": [
+      "backend/db.py:107-218",
+      "backend/main.py:426-431"
+    ],
+    "confidenceScore": 93,
+    "confidenceLabel": "high"
+  },
+  {
+    "bugId": "BUG-6",
+    "severity": "Medium",
+    "category": "logic",
+    "file": "backend/main.py",
+    "lines": "180-190",
+    "claim": "ALLOW_NGROK_ORIGINS=true is ignored by FastAPI CORSMiddleware because is_allowed_origin is imported but never wired into CORSMiddleware.",
+    "evidence": "backend/main.py:58 imports is_allowed_origin, but lines 182-190 pass only allowed_origins_list and allow_origin_regex=r'^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?$' to CORSMiddleware.",
+    "runtimeTrigger": "Set ALLOW_NGROK_ORIGINS=true in .env and send a browser CORS preflight from https://example.ngrok-free.dev -> rejected by CORSMiddleware.",
+    "crossReferences": [
+      "backend/main.py:58",
+      "backend/security.py:96-104",
+      "backend/config.py:59"
+    ],
+    "confidenceScore": 90,
+    "confidenceLabel": "high"
+  },
+  {
+    "bugId": "BUG-7",
+    "severity": "Medium",
+    "category": "resource-leak",
+    "file": "backend/db.py",
+    "lines": "27-78",
+    "claim": "Connection pooling is declared (_pool, _pool_lock) but never used, so every request opens a fresh PyMySQL TCP connection, compounded by N+1 queries in load_orders_from_db.",
+    "evidence": "backend/db.py:27-28 defines _pool and _pool_lock, but get_connection (61-78) always calls _make_connection() -> pymysql.connect(). backend/mysql_adapter.py:459-691 executes per-PO, per-line, and per-milestone SELECTs inside nested loops.",
+    "runtimeTrigger": "Normal polling of GET /api/shared-state opens a new MySQL connection and runs dozens to hundreds of sequential SELECT queries per poll.",
+    "crossReferences": [
+      "backend/db.py:27-78",
+      "backend/mysql_adapter.py:459-691"
+    ],
+    "confidenceScore": 94,
+    "confidenceLabel": "high"
+  },
+  {
+    "bugId": "BUG-8",
+    "severity": "Medium",
+    "category": "security",
+    "file": "server/security.ts",
+    "lines": "186-188",
+    "claim": "Express rateLimiter trusts user-supplied X-Forwarded-For headers unconditionally, allowing any client to bypass per-IP rate limiting.",
+    "evidence": "server/security.ts:186-187 extracts ip directly from req.headers['x-forwarded-for'] before req.ip without verifying that the socket peer is a trusted proxy.",
+    "runtimeTrigger": "Send >300 requests/min to Express backend with rotating X-Forwarded-For: 1.2.3.x headers -> rate limit never triggers.",
+    "crossReferences": [
+      "server/security.ts:177-200",
+      "backend/security.py:116-126"
+    ],
+    "confidenceScore": 90,
+    "confidenceLabel": "high",
+    "stride": "DoS",
+    "cwe": "CWE-290"
+  },
+  {
+    "bugId": "BUG-9",
+    "severity": "Medium",
+    "category": "security",
+    "file": "backend/main.py",
+    "lines": "642-655",
+    "claim": "create_product, create_audit_log, create_template, update_config, and create_cancellation do not pass request payloads through sanitize_payload, unlike put_shared_state, create_order, and update_order.",
+    "evidence": "backend/main.py:642-661 (create_product), 726-735 (create_audit_log), 801-810 (create_template), 856-866 (update_config), and 907-916 (create_cancellation) store request JSON directly without sanitize_payload().",
+    "runtimeTrigger": "POST /api/audit-log with <script> or onerror= in details stores unsanitized HTML/script strings in audit_logs.",
+    "crossReferences": [
+      "backend/main.py:421",
+      "backend/main.py:509",
+      "backend/security.py:214-239"
+    ],
+    "confidenceScore": 86,
+    "confidenceLabel": "high",
+    "stride": "Tampering",
+    "cwe": "CWE-79"
+  },
+  {
+    "bugId": "BUG-10",
+    "severity": "Medium",
+    "category": "error-handling",
+    "file": "backend/main.py",
+    "lines": "993-1015",
+    "claim": "POST /api/db/init-schema splits SQL naively on ';\\n' and silently swallows errors on non-CREATE-TABLE statements while reporting success.",
+    "evidence": "backend/main.py:993-996 splits sql_text on ';\\n', and lines 1007-1012 wrap cursor.execute(stmt) in try/except Exception: pass while still incrementing or returning success.",
+    "runtimeTrigger": "Triggering POST /api/db/init-schema when ALTER/INSERT/INDEX statements fail returns HTTP 200 {\"success\": true} with silent partial schema initialization.",
+    "crossReferences": [
+      "backend/main.py:978-1022",
+      "DEPLOY.md:24"
+    ],
+    "confidenceScore": 88,
+    "confidenceLabel": "high"
+  }
+]

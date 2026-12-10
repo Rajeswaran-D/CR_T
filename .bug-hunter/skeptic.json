@@ -1,0 +1,53 @@
+[
+  {
+    "bugId": "BUG-1",
+    "response": "ACCEPT",
+    "analysisSummary": "Verified in backend/mysql_adapter.py:450 and 954. Both load_orders_from_db and load_audit_logs_from_db unconditionally include OR organization_id = 'local-development' OR organization_id = 'circor-flow-technologies' with no environment or role guard, exposing those tenants' rows to any other X-Organization-Id."
+  },
+  {
+    "bugId": "BUG-2",
+    "response": "ACCEPT",
+    "analysisSummary": "Verified in backend/main.py:267-296, 423-434, 512-522, 555-573, 664-677, 737-749, 813-826, 868-878, and 918-930. Unlike server/server.ts:261-308, FastAPI catches DB failures and silently falls back to in-memory state while returning HTTP 204/201/200."
+  },
+  {
+    "bugId": "BUG-3",
+    "response": "ACCEPT",
+    "analysisSummary": "Verified in backend/security.py:64-71. Missing X-Organization-Id silently defaults to DEFAULT_ORG_ID ('circor-flow-technologies') instead of failing closed with 400 as in server/security.ts:68-71. When ORG_API_KEYS is configured, bearer auth at lines 80-87 still applies; when unconfigured (default), requests without the header access DEFAULT_ORG_ID."
+  },
+  {
+    "bugId": "BUG-4",
+    "response": "ACCEPT",
+    "analysisSummary": "Verified in backend/main.py:680-693. delete_product only filters get_memory_state()['cft_products'] and never acquires a DB connection or executes DELETE FROM product_catalog."
+  },
+  {
+    "bugId": "BUG-5",
+    "response": "ACCEPT",
+    "analysisSummary": "Verified in backend/db.py:107-218 and backend/main.py:426-431. _memory_state and __deleted_order_ids__ are global and not keyed by org_id, so fallback-mode writes and order tombstones collide across organizations."
+  },
+  {
+    "bugId": "BUG-6",
+    "response": "ACCEPT",
+    "analysisSummary": "Verified in backend/main.py:58, 182-190, 200-238. is_allowed_origin is imported at line 58 but never called in CORSMiddleware or security_middleware, so ALLOW_NGROK_ORIGINS=true has no effect on FastAPI CORS."
+  },
+  {
+    "bugId": "BUG-7",
+    "response": "ACCEPT",
+    "analysisSummary": "Verified in backend/db.py:27-78 and backend/mysql_adapter.py:459-691. _pool is unused and get_connection opens a new pymysql.connect() per call; load_orders_from_db executes nested per-PO, per-line, and per-milestone queries."
+  },
+  {
+    "bugId": "BUG-8",
+    "response": "ACCEPT",
+    "analysisSummary": "Verified in server/security.ts:186-187. rateLimiter trusts X-Forwarded-For from any client before req.ip, unlike backend/security.py:119-125. Note: server/server.ts is the secondary Node entrypoint (npm run server:node), not the default Python runtime."
+  },
+  {
+    "bugId": "BUG-9",
+    "response": "DISPROVE",
+    "analysisSummary": "While create_product/create_audit_log/create_template/update_config/create_cancellation omit sanitize_payload(), the claimed CWE-79 XSS harm is not reachable in the frontend because no dangerouslySetInnerHTML or innerHTML sink exists in src/ and React 19 auto-escapes JSX text nodes; validate_product_body also checks productName.",
+    "counterEvidence": "backend/security.py:275 rejects DANGEROUS_HTML_PATTERN on productName; src/main.tsx:1 and src/App.tsx:1 render via React 19 JSX with zero dangerouslySetInnerHTML/innerHTML sinks across src/."
+  },
+  {
+    "bugId": "BUG-10",
+    "response": "ACCEPT",
+    "analysisSummary": "Verified in backend/main.py:978-1022. Although gated by validate_schema_admin(authorization), init_db_schema splits SQL on ';\\n' and swallows exceptions on non-CREATE-TABLE statements (1007-1012), returning HTTP 200 success even if statements fail."
+  }
+]

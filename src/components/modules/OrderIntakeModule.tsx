@@ -9,7 +9,7 @@ import {
   Calendar, AlertCircle, ArrowLeft, ArrowRight, Clock, ShieldCheck, Plus, Trash2,
   FileSpreadsheet, Download
 } from "lucide-react";
-import { addDays, todayLocal } from "../../services/calculationEngine";
+import { addDays, getDaysDifference, todayLocal } from "../../services/calculationEngine";
 
 type Step = "details" | "confirm" | "baseline";
 
@@ -499,6 +499,34 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
                       placeholder={deadline}
                       className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-emerald-500 bg-white font-mono"
                     />
+                    {poStartDate && committedDeliveryDate ? (
+                      committedDeliveryDate < poStartDate ? (
+                        <p className="text-[10px] text-rose-600 mt-1 font-mono font-semibold">
+                          End date cannot be earlier than PO Start Date
+                        </p>
+                      ) : (() => {
+                        const totalDays = getDaysDifference(poStartDate, committedDeliveryDate) + 1;
+                        const weeks = Math.floor(totalDays / 7);
+                        const remDays = totalDays % 7;
+                        const weekLabel = weeks > 0
+                          ? (remDays > 0
+                              ? `${weeks} ${weeks === 1 ? 'week' : 'weeks'}, ${remDays} ${remDays === 1 ? 'day' : 'days'}`
+                              : `${weeks} ${weeks === 1 ? 'week' : 'weeks'}`)
+                          : `${(totalDays / 7).toFixed(1)} weeks`;
+                        return (
+                          <p className="text-[10px] text-emerald-700 mt-1 font-mono font-semibold flex items-center gap-1">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>
+                              Duration: <strong>{totalDays} {totalDays === 1 ? 'day' : 'days'}</strong> ({weekLabel})
+                            </span>
+                          </p>
+                        );
+                      })()
+                    ) : (
+                      <p className="text-[10px] text-slate-400 mt-1 font-mono">
+                        Select delivery date to view days &amp; weeks
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center justify-between">

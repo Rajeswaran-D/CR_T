@@ -35,17 +35,17 @@ from fastapi.staticfiles import StaticFiles
 from .config import (
     DEFAULT_ORG_ID, PORT, is_db_configured, missing_db_vars,
     MYSQL_HOST, MYSQL_PORT, MYSQL_DATABASE, MYSQL_CONNECTION_LIMIT,
-    ENABLE_SCHEMA_ADMIN, get_allowed_origins,
+    ENABLE_SCHEMA_ADMIN, ALLOW_NGROK_ORIGINS, get_allowed_origins,
 )
 from .db import (
-    get_connection, is_db_connected, ping_db, get_memory_state, update_memory_state,
+    get_connection, is_db_connected, ping_db, get_memory_state, get_org_memory_state, update_memory_state,
     tombstone_order, untombstone_order, is_order_tombstoned, strip_tombstoned_orders,
     schedule_state_save,
 )
 from .mysql_adapter import (
     DEFAULT_ORG_ID as DB_DEFAULT_ORG_ID,
     save_orders_to_db, load_orders_from_db, delete_order_from_db,
-    save_products_to_db, load_products_from_db,
+    save_products_to_db, load_products_from_db, delete_product_from_db,
     save_audit_logs_to_db, load_audit_logs_from_db,
     save_rectifications_to_db, load_rectifications_from_db,
     save_config_to_db, load_config_from_db,
@@ -103,7 +103,9 @@ async def _load_shared_state_snapshot(org_id: str) -> dict:
     if cached and cached.get("expires_at", 0) > time.time():
         return cached["payload"]
 
-    conn = await get_connection()
+    conn = await get_connection() if is_db_configured() else None
+    if is_db_configured() and not conn:
+        raise HTTPException(status_code=503, detail="Database is configured but unavailable.")
     if conn:
         try:
             loop = asyncio.get_event_loop()
@@ -117,7 +119,7 @@ async def _load_shared_state_snapshot(org_id: str) -> dict:
             conn.close()
 
             state = {
-                "cft_pos": strip_tombstoned_orders(orders),
+                "cft_pos": strip_tombstoned_orders(orders, org_id),
                 "cft_products": products,
                 "cft_templates": templates,
                 "cft_audit": audit,
@@ -134,9 +136,9 @@ async def _load_shared_state_snapshot(org_id: str) -> dict:
                 pass
             raise HTTPException(status_code=503, detail="Database is configured but unavailable.")
     else:
-        mem = get_memory_state()
+        mem = get_org_memory_state(org_id)
         raw_pos = mem.get("cft_pos") or []
-        state = {**mem, "cft_pos": strip_tombstoned_orders(raw_pos if isinstance(raw_pos, list) else [])}
+        state = {**mem, "cft_pos": strip_tombstoned_orders(raw_pos if isinstance(raw_pos, list) else [], org_id)}
 
     _state_cache[org_id] = {"payload": state, "expires_at": time.time() + CACHE_TTL_SECS}
     return state
@@ -192,11 +194,16 @@ app = FastAPI(title="CFT Project E2E Tracker API", version="2.0.0", lifespan=lif
 # ---------------------------------------------------------------------------
 
 allowed_origins_list = get_allowed_origins()
+origin_regex = (
+    r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[^/]+\.ngrok(?:-free)?\.(dev|app|io)$"
+    if ALLOW_NGROK_ORIGINS
+    else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins_list,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-Organization-Id", "Authorization", "ngrok-skip-browser-warning"],
@@ -309,28 +316,32 @@ class DbUnavailableError(Exception):
 
 
 async def _get_read_conn():
-    """For read endpoints: returns connection if DB is connected, else None for memory fallback."""
+    """For read endpoints: returns connection if DB is configured, raises 503 if unavailable, else None for memory fallback."""
     if not is_db_configured():
         return None
     try:
-        return await get_connection()
-    except Exception:
-        return None
+        conn = await get_connection()
+    except Exception as e:
+        logger.error(f"[DB] Read connection error: {e}")
+        conn = None
+    if not conn:
+        raise HTTPException(status_code=503, detail="Database is configured but unavailable.")
+    return conn
 
 
 async def _sync_state_to_mysql(org_id: str, update: dict) -> bool:
-    """Sync state keys to MySQL if reachable. Returns True if persisted to MySQL, False if fallback."""
+    """Sync state keys to MySQL if configured. Returns True if persisted to MySQL, False if fallback mode."""
     if not is_db_configured():
         return False
 
     conn = await get_connection()
     if not conn:
-        return False
+        raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
 
     try:
         loop = asyncio.get_event_loop()
         if isinstance(update.get("cft_pos"), list):
-            live_orders = strip_tombstoned_orders(update["cft_pos"])
+            live_orders = strip_tombstoned_orders(update["cft_pos"], org_id)
             await loop.run_in_executor(None, save_orders_to_db, conn, org_id, live_orders)
         if isinstance(update.get("cft_products"), list):
             await loop.run_in_executor(None, save_products_to_db, conn, org_id, update["cft_products"])
@@ -347,7 +358,7 @@ async def _sync_state_to_mysql(org_id: str, update: dict) -> bool:
         return True
     except Exception as e:
         logger.error(f"[MySQL Sync ({org_id})] {e}")
-        return False
+        raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
     finally:
         try:
             conn.close()
@@ -423,11 +434,11 @@ async def put_shared_state(
     synced = await _sync_state_to_mysql(org_id, update)
 
     if not synced:
-        mem = get_memory_state()
+        mem = get_org_memory_state(org_id)
         mem.update(update)
         raw_pos = mem.get("cft_pos")
         if isinstance(raw_pos, list):
-            mem["cft_pos"] = strip_tombstoned_orders(raw_pos)
+            mem["cft_pos"] = strip_tombstoned_orders(raw_pos, org_id)
         schedule_state_save()
 
     _invalidate_cache(org_id)
@@ -449,15 +460,15 @@ async def get_orders(
         try:
             loop = asyncio.get_event_loop()
             orders = await loop.run_in_executor(None, load_orders_from_db, conn, org_id)
-            return strip_tombstoned_orders(orders)
+            return strip_tombstoned_orders(orders, org_id)
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
     # Fallback
-    raw = get_memory_state().get("cft_pos") or []
-    return strip_tombstoned_orders(raw if isinstance(raw, list) else [])
+    raw = get_org_memory_state(org_id).get("cft_pos") or []
+    return strip_tombstoned_orders(raw if isinstance(raw, list) else [], org_id)
 
 
 @app.get("/api/orders/{order_id}")
@@ -469,7 +480,7 @@ async def get_order(
     if not is_safe_id_string(order_id):
         raise HTTPException(status_code=400, detail="Invalid order identifier format.")
     org_id = _get_org_id(x_organization_id, authorization)
-    if is_order_tombstoned(order_id):
+    if is_order_tombstoned(order_id, org_id):
         raise HTTPException(status_code=404, detail="Order not found")
 
     conn = await _get_read_conn()
@@ -487,7 +498,7 @@ async def get_order(
             except Exception:
                 pass
     # Fallback
-    orders = get_memory_state().get("cft_pos") or []
+    orders = get_org_memory_state(org_id).get("cft_pos") or []
     found = next((o for o in orders if o.get("id") == order_id or o.get("poNumber") == order_id), None)
     if not found:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -507,13 +518,13 @@ async def create_order(
         raise HTTPException(status_code=400, detail=err)
 
     new_order = sanitize_payload(body)
-    untombstone_order(new_order["id"])
+    untombstone_order(new_order["id"], org_id)
 
     synced = False
     if is_db_configured():
         synced = await _sync_state_to_mysql(org_id, {"cft_pos": [new_order]})
     if not synced:
-        mem = get_memory_state()
+        mem = get_org_memory_state(org_id)
         current = [o for o in (mem.get("cft_pos") or []) if o.get("id") != new_order["id"]]
         mem["cft_pos"] = [new_order, *current]
         schedule_state_save()
@@ -537,8 +548,10 @@ async def update_order(
         raise HTTPException(status_code=400, detail="Request body must be a JSON object.")
     order_update = sanitize_payload(order_update)
 
-    conn = await get_connection() if is_db_configured() else None
-    if conn:
+    if is_db_configured():
+        conn = await get_connection()
+        if not conn:
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         try:
             loop = asyncio.get_event_loop()
             orders = await loop.run_in_executor(None, load_orders_from_db, conn, org_id)
@@ -552,8 +565,9 @@ async def update_order(
             return merged
         except HTTPException:
             raise
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Orders] DB update error: {e}")
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         finally:
             try:
                 conn.close()
@@ -561,7 +575,7 @@ async def update_order(
                 pass
 
     # Fallback
-    mem = get_memory_state()
+    mem = get_org_memory_state(org_id)
     current = mem.get("cft_pos") or []
     idx = next((i for i, o in enumerate(current) if o.get("id") == order_id), -1)
     if idx < 0:
@@ -582,7 +596,6 @@ async def delete_order(
     if not is_safe_id_string(order_id):
         raise HTTPException(status_code=400, detail="Invalid order identifier format.")
     org_id = _get_org_id(x_organization_id, authorization)
-    tombstone_order(order_id)
 
     conn = await _get_read_conn()
     if conn:
@@ -591,14 +604,17 @@ async def delete_order(
             await loop.run_in_executor(None, delete_order_from_db, conn, org_id, order_id)
         except Exception as e:
             logger.warning(f"delete_order db deletion error for {order_id}: {e}")
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
 
+    tombstone_order(order_id, org_id)
+
     # Ensure memory state also purges the order if present
-    mem = get_memory_state()
+    mem = get_org_memory_state(org_id)
     current = mem.get("cft_pos") or []
     filtered = [o for o in current if o.get("id") != order_id]
     if len(filtered) != len(current):
@@ -629,7 +645,7 @@ async def get_products(
                 conn.close()
             except Exception:
                 pass
-    return get_memory_state().get("cft_products") or []
+    return get_org_memory_state(org_id).get("cft_products") or []
 
 
 @app.post("/api/products", status_code=201)
@@ -654,22 +670,25 @@ async def create_product(
     if err:
         raise HTTPException(status_code=400, detail=err)
 
-    conn = await get_connection() if is_db_configured() else None
-    if conn:
+    if is_db_configured():
+        conn = await get_connection()
+        if not conn:
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         try:
             loop = asyncio.get_event_loop()
             await loop.run_in_executor(None, save_products_to_db, conn, org_id, [prod])
             _invalidate_cache(org_id)
             return JSONResponse(content=prod, status_code=201)
         except Exception as e:
-            logger.warning(f"[Products] DB write failed, falling back: {e}")
+            logger.error(f"[Products] DB write failed: {e}")
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
 
-    mem = get_memory_state()
+    mem = get_org_memory_state(org_id)
     current = [p for p in (mem.get("cft_products") or []) if p.get("id") != prod.get("id")]
     mem["cft_products"] = [*current, prod]
     schedule_state_save()
@@ -686,7 +705,23 @@ async def delete_product(
     if not is_safe_id_string(product_id):
         raise HTTPException(status_code=400, detail="Invalid product identifier format.")
     org_id = _get_org_id(x_organization_id, authorization)
-    mem = get_memory_state()
+    conn = await _get_read_conn()
+    if conn:
+        try:
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, delete_product_from_db, conn, org_id, product_id)
+            _invalidate_cache(org_id)
+            return Response(status_code=204)
+        except Exception as e:
+            logger.error(f"[Products] DB delete failed: {e}")
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    mem = get_org_memory_state(org_id)
     mem["cft_products"] = [p for p in (mem.get("cft_products") or []) if p.get("id") != product_id]
     schedule_state_save()
     _invalidate_cache(org_id)
@@ -713,7 +748,7 @@ async def get_audit_log(
                 conn.close()
             except Exception:
                 pass
-    return get_memory_state().get("cft_audit") or []
+    return get_org_memory_state(org_id).get("cft_audit") or []
 
 
 @app.post("/api/audit-log", status_code=201)
@@ -728,21 +763,24 @@ async def create_audit_log(
     if err:
         raise HTTPException(status_code=400, detail=err)
 
-    conn = await get_connection() if is_db_configured() else None
-    if conn:
+    if is_db_configured():
+        conn = await get_connection()
+        if not conn:
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         try:
             loop = asyncio.get_event_loop()
             await loop.run_in_executor(None, save_audit_logs_to_db, conn, org_id, [entry])
             return JSONResponse(content=entry, status_code=201)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[AuditLog] DB write failed: {e}")
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
 
-    mem = get_memory_state()
+    mem = get_org_memory_state(org_id)
     current = mem.get("cft_audit") or []
     mem["cft_audit"] = [entry, *current]
     schedule_state_save()
@@ -765,7 +803,7 @@ async def get_rectifications(
                 conn.close()
             except Exception:
                 pass
-    return get_memory_state().get("cft_rectifications") or []
+    return get_org_memory_state(org_id).get("cft_rectifications") or []
 
 
 # ===========================================================================
@@ -788,7 +826,7 @@ async def get_templates(
                 conn.close()
             except Exception:
                 pass
-    return get_memory_state().get("cft_templates") or []
+    return get_org_memory_state(org_id).get("cft_templates") or []
 
 
 @app.post("/api/templates", status_code=201)
@@ -803,22 +841,25 @@ async def create_template(
     if err:
         raise HTTPException(status_code=400, detail=err)
 
-    conn = await get_connection() if is_db_configured() else None
-    if conn:
+    if is_db_configured():
+        conn = await get_connection()
+        if not conn:
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         try:
             loop = asyncio.get_event_loop()
             await loop.run_in_executor(None, save_templates_to_db, conn, org_id, [tmpl])
             _invalidate_cache(org_id)
             return JSONResponse(content=tmpl, status_code=201)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Templates] DB write failed: {e}")
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
 
-    mem = get_memory_state()
+    mem = get_org_memory_state(org_id)
     current = [t for t in (mem.get("cft_templates") or []) if t.get("id") != tmpl.get("id")]
     mem["cft_templates"] = [*current, tmpl]
     schedule_state_save()
@@ -843,7 +884,7 @@ async def get_config(
                 conn.close()
             except Exception:
                 pass
-    return get_memory_state().get("cft_config") or DEFAULT_CONFIG
+    return get_org_memory_state(org_id).get("cft_config") or DEFAULT_CONFIG
 
 
 @app.put("/api/config")
@@ -859,21 +900,24 @@ async def update_config(
         raise HTTPException(status_code=400, detail=err)
     new_cfg = body  # pass full body; validate_config_body only checks known fields
 
-    conn = await get_connection() if is_db_configured() else None
-    if conn:
+    if is_db_configured():
+        conn = await get_connection()
+        if not conn:
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         try:
             loop = asyncio.get_event_loop()
             await loop.run_in_executor(None, save_config_to_db, conn, org_id, new_cfg)
             return new_cfg
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Config] DB write failed: {e}")
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
 
-    get_memory_state()["cft_config"] = new_cfg
+    get_org_memory_state(org_id)["cft_config"] = new_cfg
     schedule_state_save()
     return new_cfg
 
@@ -894,7 +938,7 @@ async def get_cancellations(
                 conn.close()
             except Exception:
                 pass
-    return get_memory_state().get("cft_cancellations") or []
+    return get_org_memory_state(org_id).get("cft_cancellations") or []
 
 
 @app.post("/api/cancellations", status_code=201)
@@ -909,21 +953,24 @@ async def create_cancellation(
     if err:
         raise HTTPException(status_code=400, detail=err)
 
-    conn = await get_connection() if is_db_configured() else None
-    if conn:
+    if is_db_configured():
+        conn = await get_connection()
+        if not conn:
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         try:
             loop = asyncio.get_event_loop()
             await loop.run_in_executor(None, save_cancellations_to_db, conn, org_id, [cancellation])
             return JSONResponse(content=cancellation, status_code=201)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Cancellations] DB write failed: {e}")
+            raise HTTPException(status_code=503, detail="Database is configured but unavailable. The request was NOT persisted.")
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
 
-    mem = get_memory_state()
+    mem = get_org_memory_state(org_id)
     current = [c for c in (mem.get("cft_cancellations") or []) if c.get("id") != cancellation.get("id")]
     mem["cft_cancellations"] = [cancellation, *current]
     schedule_state_save()

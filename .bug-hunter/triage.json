@@ -1,0 +1,392 @@
+{
+  "generatedAt": "2026-12-09T06:15:45.822Z",
+  "target": "C:\\Users\\gmh08\\OneDrive\\Pictures\\Desktop\\CR\\CR_T",
+  "totalFiles": 52,
+  "scannableFiles": 50,
+  "strategy": "large-codebase",
+  "modeFile": "modes/large-codebase.md",
+  "needsLoop": true,
+  "fileBudget": 11,
+  "avgLines": 503,
+  "avgTokensPerFile": 7790,
+  "estimatedTotalLines": 25150,
+  "estimatedSourceTokens": 389486,
+  "sampledFiles": 30,
+  "plannedChunkCount": 10,
+  "domains": [
+    {
+      "path": "server",
+      "tier": "CRITICAL",
+      "fileCount": 5,
+      "riskBreakdown": {
+        "critical": 5,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "src/services",
+      "tier": "HIGH",
+      "fileCount": 4,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 4,
+        "medium": 0,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "scripts",
+      "tier": "HIGH",
+      "fileCount": 3,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 2,
+        "medium": 0,
+        "low": 1,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "backend",
+      "tier": "HIGH",
+      "fileCount": 7,
+      "riskBreakdown": {
+        "critical": 1,
+        "high": 2,
+        "medium": 4,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": ".",
+      "tier": "MEDIUM",
+      "fileCount": 3,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 3,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "src",
+      "tier": "MEDIUM",
+      "fileCount": 2,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 2,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "src/utils",
+      "tier": "MEDIUM",
+      "fileCount": 1,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "src/types",
+      "tier": "MEDIUM",
+      "fileCount": 1,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "src/data",
+      "tier": "MEDIUM",
+      "fileCount": 1,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "src/context",
+      "tier": "MEDIUM",
+      "fileCount": 1,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "src/components",
+      "tier": "MEDIUM",
+      "fileCount": 21,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 21,
+        "low": 0,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "public",
+      "tier": "LOW",
+      "fileCount": 1,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 1,
+        "context-only": 0
+      }
+    },
+    {
+      "path": "src/tests",
+      "tier": "CONTEXT-ONLY",
+      "fileCount": 2,
+      "riskBreakdown": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "context-only": 2
+      }
+    }
+  ],
+  "domainSummaries": [
+    "server/ (5 files, CRITICAL)",
+    "src/services/ (4 files, HIGH)",
+    "scripts/ (3 files, HIGH)",
+    "backend/ (7 files, HIGH)",
+    "./ (3 files, MEDIUM)",
+    "src/ (2 files, MEDIUM)",
+    "src/utils/ (1 files, MEDIUM)",
+    "src/types/ (1 files, MEDIUM)",
+    "src/data/ (1 files, MEDIUM)",
+    "src/context/ (1 files, MEDIUM)",
+    "src/components/ (21 files, MEDIUM)",
+    "public/ (1 files, LOW)"
+  ],
+  "scanOrder": [
+    "backend\\security.py",
+    "server\\db.ts",
+    "server\\dbLogger.ts",
+    "server\\mysqlAdapter.ts",
+    "server\\security.ts",
+    "server\\server.ts",
+    "backend\\db.py",
+    "backend\\test_api.py",
+    "scripts\\check_local_db.py",
+    "scripts\\inspect_db_data.py",
+    "src\\services\\apiService.ts",
+    "src\\services\\calculationEngine.ts",
+    "src\\services\\csvImportService.ts",
+    "src\\services\\storageContract.ts",
+    "backend\\__init__.py",
+    "backend\\config.py",
+    "backend\\main.py",
+    "backend\\mysql_adapter.py",
+    "run.py",
+    "src\\App.tsx",
+    "src\\components\\common\\DelayAnalysisFlow.tsx",
+    "src\\components\\common\\OrderProgressOverview.tsx",
+    "src\\components\\common\\SubdivisionPanel.tsx",
+    "src\\components\\common\\SystemTestRunner.tsx",
+    "src\\components\\layout\\Header.tsx",
+    "src\\components\\layout\\Sidebar.tsx",
+    "src\\components\\layout\\SystemBlueprintModal.tsx",
+    "src\\components\\modals\\BaselineRevisionModal.tsx",
+    "src\\components\\modals\\BulkImportModal.tsx",
+    "src\\components\\modals\\CancelOrderModal.tsx",
+    "src\\components\\modals\\CloseOrderModal.tsx",
+    "src\\components\\modals\\ManualInputModal.tsx",
+    "src\\components\\modals\\PODetailDrawer.tsx",
+    "src\\components\\modals\\UpdateStatusModal.tsx",
+    "src\\components\\modules\\AdministrationModule.tsx",
+    "src\\components\\modules\\BaselinePlanningModule.tsx",
+    "src\\components\\modules\\DashboardModule.tsx",
+    "src\\components\\modules\\MilestoneModuleView.tsx",
+    "src\\components\\modules\\OrderIntakeModule.tsx",
+    "src\\components\\modules\\ProductCatalogModule.tsx",
+    "src\\components\\modules\\YearlyCompletedOrdersReport.tsx",
+    "src\\context\\AppContext.tsx",
+    "src\\data\\mockData.ts",
+    "src\\main.tsx",
+    "src\\types\\index.ts",
+    "src\\utils\\statusUtils.ts",
+    "start_backend.py",
+    "vite.config.ts",
+    "public\\sw.js",
+    "scripts\\start_all.py"
+  ],
+  "coverageComplete": true,
+  "coverageLimitations": [],
+  "tokenEstimate": {
+    "recon": 1040,
+    "perHunterChunk": 47141,
+    "totalPipeline": 400526
+  },
+  "recommendations": [
+    "Large codebase — use domain-scoped auditing. Process one domain at a time.",
+    "1 CRITICAL domains to audit first.",
+    "Large files (avg 503 lines) — FILE_BUDGET is 11. Chunking is important."
+  ],
+  "riskMap": {
+    "critical": [
+      "backend\\security.py",
+      "server\\db.ts",
+      "server\\dbLogger.ts",
+      "server\\mysqlAdapter.ts",
+      "server\\security.ts",
+      "server\\server.ts"
+    ],
+    "high": [
+      "backend\\db.py",
+      "backend\\test_api.py",
+      "scripts\\check_local_db.py",
+      "scripts\\inspect_db_data.py",
+      "src\\services\\apiService.ts",
+      "src\\services\\calculationEngine.ts",
+      "src\\services\\csvImportService.ts",
+      "src\\services\\storageContract.ts"
+    ],
+    "medium": [
+      "backend\\__init__.py",
+      "backend\\config.py",
+      "backend\\main.py",
+      "backend\\mysql_adapter.py",
+      "run.py",
+      "src\\App.tsx",
+      "src\\components\\common\\DelayAnalysisFlow.tsx",
+      "src\\components\\common\\OrderProgressOverview.tsx",
+      "src\\components\\common\\SubdivisionPanel.tsx",
+      "src\\components\\common\\SystemTestRunner.tsx",
+      "src\\components\\layout\\Header.tsx",
+      "src\\components\\layout\\Sidebar.tsx",
+      "src\\components\\layout\\SystemBlueprintModal.tsx",
+      "src\\components\\modals\\BaselineRevisionModal.tsx",
+      "src\\components\\modals\\BulkImportModal.tsx",
+      "src\\components\\modals\\CancelOrderModal.tsx",
+      "src\\components\\modals\\CloseOrderModal.tsx",
+      "src\\components\\modals\\ManualInputModal.tsx",
+      "src\\components\\modals\\PODetailDrawer.tsx",
+      "src\\components\\modals\\UpdateStatusModal.tsx",
+      "src\\components\\modules\\AdministrationModule.tsx",
+      "src\\components\\modules\\BaselinePlanningModule.tsx",
+      "src\\components\\modules\\DashboardModule.tsx",
+      "src\\components\\modules\\MilestoneModuleView.tsx",
+      "src\\components\\modules\\OrderIntakeModule.tsx",
+      "src\\components\\modules\\ProductCatalogModule.tsx",
+      "src\\components\\modules\\YearlyCompletedOrdersReport.tsx",
+      "src\\context\\AppContext.tsx",
+      "src\\data\\mockData.ts",
+      "src\\main.tsx",
+      "src\\types\\index.ts",
+      "src\\utils\\statusUtils.ts",
+      "start_backend.py",
+      "vite.config.ts"
+    ],
+    "low": [
+      "public\\sw.js",
+      "scripts\\start_all.py"
+    ],
+    "context-only": [
+      "src\\tests\\backendIntegrationTest.ts",
+      "src\\tests\\e2eTestRunner.ts"
+    ]
+  },
+  "domainFileLists": {
+    "server": [
+      "server\\db.ts",
+      "server\\dbLogger.ts",
+      "server\\mysqlAdapter.ts",
+      "server\\security.ts",
+      "server\\server.ts"
+    ],
+    "src/services": [
+      "src\\services\\apiService.ts",
+      "src\\services\\calculationEngine.ts",
+      "src\\services\\csvImportService.ts",
+      "src\\services\\storageContract.ts"
+    ],
+    "scripts": [
+      "scripts\\check_local_db.py",
+      "scripts\\inspect_db_data.py",
+      "scripts\\start_all.py"
+    ],
+    "backend": [
+      "backend\\config.py",
+      "backend\\db.py",
+      "backend\\main.py",
+      "backend\\mysql_adapter.py",
+      "backend\\security.py",
+      "backend\\test_api.py",
+      "backend\\__init__.py"
+    ],
+    ".": [
+      "run.py",
+      "start_backend.py",
+      "vite.config.ts"
+    ],
+    "src": [
+      "src\\App.tsx",
+      "src\\main.tsx"
+    ],
+    "src/utils": [
+      "src\\utils\\statusUtils.ts"
+    ],
+    "src/types": [
+      "src\\types\\index.ts"
+    ],
+    "src/data": [
+      "src\\data\\mockData.ts"
+    ],
+    "src/context": [
+      "src\\context\\AppContext.tsx"
+    ],
+    "src/components": [
+      "src\\components\\modules\\AdministrationModule.tsx",
+      "src\\components\\modules\\BaselinePlanningModule.tsx",
+      "src\\components\\modules\\DashboardModule.tsx",
+      "src\\components\\modules\\MilestoneModuleView.tsx",
+      "src\\components\\modules\\OrderIntakeModule.tsx",
+      "src\\components\\modules\\ProductCatalogModule.tsx",
+      "src\\components\\modules\\YearlyCompletedOrdersReport.tsx",
+      "src\\components\\modals\\BaselineRevisionModal.tsx",
+      "src\\components\\modals\\BulkImportModal.tsx",
+      "src\\components\\modals\\CancelOrderModal.tsx",
+      "src\\components\\modals\\CloseOrderModal.tsx",
+      "src\\components\\modals\\ManualInputModal.tsx",
+      "src\\components\\modals\\PODetailDrawer.tsx",
+      "src\\components\\modals\\UpdateStatusModal.tsx",
+      "src\\components\\layout\\Header.tsx",
+      "src\\components\\layout\\Sidebar.tsx",
+      "src\\components\\layout\\SystemBlueprintModal.tsx",
+      "src\\components\\common\\DelayAnalysisFlow.tsx",
+      "src\\components\\common\\OrderProgressOverview.tsx",
+      "src\\components\\common\\SubdivisionPanel.tsx",
+      "src\\components\\common\\SystemTestRunner.tsx"
+    ],
+    "public": [
+      "public\\sw.js"
+    ]
+  }
+}

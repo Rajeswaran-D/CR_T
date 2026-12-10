@@ -6,6 +6,7 @@ Falls back to in-memory + file storage when MySQL is not configured.
 import asyncio
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -26,15 +27,64 @@ logger = logging.getLogger("cft.db")
 
 _pool: list[pymysql.connections.Connection] = []
 _pool_lock = asyncio.Lock()
+_sync_pool_lock = threading.Lock()
 _is_connected = False
 _warned_missing_env = False
 _last_failed_connect_time: float = 0.0
 DB_RETRY_COOLDOWN_SECS: float = 15.0
 
 
-def _make_connection(force: bool = False) -> Optional[pymysql.connections.Connection]:
+class _PooledConnection:
+    """Lightweight proxy returning a checked-out PyMySQL connection to _pool on close()."""
+
+    def __init__(self, conn: pymysql.connections.Connection):
+        self._conn = conn
+        self._returned = False
+
+    def close(self) -> None:
+        if self._returned or self._conn is None:
+            return
+        self._returned = True
+        conn = self._conn
+        self._conn = None
+        try:
+            if getattr(conn, "open", False):
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                with _sync_pool_lock:
+                    if len(_pool) < max(1, MYSQL_CONNECTION_LIMIT):
+                        _pool.append(conn)
+                        return
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+def _make_connection(force: bool = False) -> Optional[_PooledConnection]:
     global _last_failed_connect_time
     now = time.time()
+
+    with _sync_pool_lock:
+        while _pool:
+            pooled = _pool.pop()
+            try:
+                pooled.ping(reconnect=True)
+                _last_failed_connect_time = 0.0
+                return _PooledConnection(pooled)
+            except Exception:
+                try:
+                    pooled.close()
+                except Exception:
+                    pass
+
     if not force and (now - _last_failed_connect_time < DB_RETRY_COOLDOWN_SECS):
         return None
 
@@ -51,7 +101,7 @@ def _make_connection(force: bool = False) -> Optional[pymysql.connections.Connec
             connect_timeout=3,
         )
         _last_failed_connect_time = 0.0
-        return conn
+        return _PooledConnection(conn)
     except Exception as e:
         _last_failed_connect_time = time.time()
         logger.error(f"[DB] Connection failed: {e}")
@@ -148,6 +198,18 @@ def get_memory_state() -> dict[str, Any]:
     return _memory_state
 
 
+def get_org_memory_state(org_id: str) -> dict[str, Any]:
+    orgs = _memory_state.setdefault("__orgs__", {})
+    if not isinstance(orgs, dict):
+        orgs = {}
+        _memory_state["__orgs__"] = orgs
+    org_state = orgs.get(org_id)
+    if not isinstance(org_state, dict):
+        org_state = {}
+        orgs[org_id] = org_state
+    return org_state
+
+
 def update_memory_state(update: dict[str, Any]) -> None:
     _memory_state.update(update)
     schedule_state_save()
@@ -189,33 +251,44 @@ def _parse_iso_ms(iso: str) -> float:
         return 0.0
 
 
-def tombstone_order(order_id: str) -> None:
+def _tombstone_key(order_id: str, org_id: str = "") -> str:
+    return f"{org_id}:{order_id}" if org_id else order_id
+
+
+def tombstone_order(order_id: str, org_id: str = "") -> None:
     from datetime import datetime, timezone
     current = _get_tombstones()
-    current[order_id] = datetime.now(timezone.utc).isoformat()
+    current[_tombstone_key(order_id, org_id)] = datetime.now(timezone.utc).isoformat()
     _memory_state[TOMBSTONE_KEY] = _prune_tombstones(current)
     schedule_state_save()
 
 
-def untombstone_order(order_id: str) -> None:
+def untombstone_order(order_id: str, org_id: str = "") -> None:
     current = _get_tombstones()
-    if order_id in current:
+    k = _tombstone_key(order_id, org_id)
+    changed = False
+    if k in current:
+        del current[k]
+        changed = True
+    if org_id and order_id in current:
         del current[order_id]
+        changed = True
+    if changed:
         _memory_state[TOMBSTONE_KEY] = current
         schedule_state_save()
 
 
-def is_order_tombstoned(order_id: str) -> bool:
+def is_order_tombstoned(order_id: str, org_id: str = "") -> bool:
     ts_map = _get_tombstones()
-    iso = ts_map.get(order_id)
+    iso = ts_map.get(_tombstone_key(order_id, org_id))
     if not iso:
         return False
     age_ms = time.time() * 1000 - _parse_iso_ms(iso)
     return age_ms < TOMBSTONE_TTL_MS
 
 
-def strip_tombstoned_orders(orders: list[dict]) -> list[dict]:
-    return [o for o in orders if o and o.get("id") and not is_order_tombstoned(o["id"])]
+def strip_tombstoned_orders(orders: list[dict], org_id: str = "") -> list[dict]:
+    return [o for o in orders if o and o.get("id") and not is_order_tombstoned(o["id"], org_id)]
 
 
 # Initialize state from disk on import

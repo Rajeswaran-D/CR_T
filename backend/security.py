@@ -63,12 +63,12 @@ def _parse_org_api_keys() -> Optional[dict[str, list[str]]]:
 
 def validate_org(x_organization_id: Optional[str], authorization: Optional[str] = None) -> str:
     """Validates org id and (when configured) bearer token. Returns org_id or raises HTTPException."""
-    org_id = x_organization_id or DEFAULT_ORG_ID
-    if not is_valid_org_id(org_id):
+    if not is_valid_org_id(x_organization_id):
         raise HTTPException(
             status_code=400,
             detail="Missing or invalid organization identity (X-Organization-Id header)."
         )
+    org_id = x_organization_id
 
     keys = _parse_org_api_keys()
     if not keys and CFT_REQUIRE_AUTH:

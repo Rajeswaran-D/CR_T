@@ -1,0 +1,67 @@
+{
+  "critical": [
+    "backend\\security.py",
+    "server\\db.ts",
+    "server\\dbLogger.ts",
+    "server\\mysqlAdapter.ts",
+    "server\\security.ts",
+    "server\\server.ts"
+  ],
+  "high": [
+    "backend\\db.py",
+    "backend\\test_api.py",
+    "scripts\\check_local_db.py",
+    "scripts\\inspect_db_data.py",
+    "src\\services\\apiService.ts",
+    "src\\services\\calculationEngine.ts",
+    "src\\services\\csvImportService.ts",
+    "src\\services\\storageContract.ts"
+  ],
+  "medium": [
+    "backend\\__init__.py",
+    "backend\\config.py",
+    "backend\\main.py",
+    "backend\\mysql_adapter.py",
+    "run.py",
+    "src\\App.tsx",
+    "src\\components\\common\\DelayAnalysisFlow.tsx",
+    "src\\components\\common\\OrderProgressOverview.tsx",
+    "src\\components\\common\\SubdivisionPanel.tsx",
+    "src\\components\\common\\SystemTestRunner.tsx",
+    "src\\components\\layout\\Header.tsx",
+    "src\\components\\layout\\Sidebar.tsx",
+    "src\\components\\layout\\SystemBlueprintModal.tsx",
+    "src\\components\\modals\\BaselineRevisionModal.tsx",
+    "src\\components\\modals\\BulkImportModal.tsx",
+    "src\\components\\modals\\CancelOrderModal.tsx",
+    "src\\components\\modals\\CloseOrderModal.tsx",
+    "src\\components\\modals\\ManualInputModal.tsx",
+    "src\\components\\modals\\PODetailDrawer.tsx",
+    "src\\components\\modals\\UpdateStatusModal.tsx",
+    "src\\components\\modules\\AdministrationModule.tsx",
+    "src\\components\\modules\\BaselinePlanningModule.tsx",
+    "src\\components\\modules\\DashboardModule.tsx",
+    "src\\components\\modules\\MilestoneModuleView.tsx",
+    "src\\components\\modules\\OrderIntakeModule.tsx",
+    "src\\components\\modules\\ProductCatalogModule.tsx",
+    "src\\components\\modules\\YearlyCompletedOrdersReport.tsx",
+    "src\\context\\AppContext.tsx",
+    "src\\data\\mockData.ts",
+    "src\\main.tsx",
+    "src\\types\\index.ts",
+    "src\\utils\\statusUtils.ts",
+    "start_backend.py",
+    "vite.config.ts"
+  ],
+  "contextOnly": [
+    "src\\tests\\backendIntegrationTest.ts",
+    "src\\tests\\e2eTestRunner.ts"
+  ],
+  "notes": [
+    "Dual backend codebase: active Python FastAPI + PyMySQL runtime (backend/main.py, backend/db.py, backend/mysql_adapter.py, backend/security.py) and legacy Node.js Express + mysql2 runtime (server/server.ts, server/db.ts, server/mysqlAdapter.ts, server/security.ts).",
+    "Trust boundary (backend/security.py:64-89): X-Organization-Id defaults to DEFAULT_ORG_ID if omitted and auth is optional unless ORG_API_KEYS or CFT_REQUIRE_AUTH=true is set. Contrast with server/security.ts:65-93 which fails closed on missing X-Organization-Id.",
+    "Trust boundary (backend/main.py:182-238): CORS middleware + security_middleware (25MB body limit, rate limiting via _get_client_ip, security headers).",
+    "State boundary (backend/db.py:61-218): Opens a new PyMySQL connection per request (no actual connection reuse despite _pool declaration) and falls back to in-memory JSON state (~/.cft-project-e2e-tracker-shared-state.json) when DB is unconfigured or unavailable.",
+    "Frontend React 19 SPA (src/App.tsx, src/context/AppContext.tsx, src/services/calculationEngine.ts, src/services/csvImportService.ts) communicates via /api/* and localStorage."
+  ]
+}

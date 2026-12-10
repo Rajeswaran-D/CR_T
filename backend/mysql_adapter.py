@@ -447,7 +447,7 @@ def save_orders_to_db(conn: pymysql.connections.Connection, org_id: str, orders:
 def load_orders_from_db(conn: pymysql.connections.Connection, org_id: str) -> list[dict]:
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT * FROM purchase_orders WHERE organization_id = %s OR organization_id = 'local-development' OR organization_id = 'circor-flow-technologies' ORDER BY po_date DESC",
+            "SELECT * FROM purchase_orders WHERE organization_id = %s ORDER BY po_date DESC",
             (org_id,),
         )
         po_rows = cursor.fetchall()
@@ -455,37 +455,109 @@ def load_orders_from_db(conn: pymysql.connections.Connection, org_id: str) -> li
     if not po_rows:
         return []
 
+    po_ids = [r["id"] for r in po_rows]
+    po_placeholders = ",".join(["%s"] * len(po_ids))
+
+    lines_by_po: dict[str, list[dict]] = {}
+    ms_by_line: dict[str, list[dict]] = {}
+    mats_by_line: dict[str, list[dict]] = {}
+    subs_by_ms: dict[str, list[dict]] = {}
+    cr_by_po: dict[str, dict] = {}
+    revs_by_po: dict[str, list[dict]] = {}
+    changes_by_rev: dict[str, list[dict]] = {}
+    atts_by_po: dict[str, list[dict]] = {}
+
+    with conn.cursor() as cursor:
+        cursor.execute(
+            f"SELECT * FROM product_lines WHERE purchase_order_id IN ({po_placeholders}) ORDER BY line_number ASC",
+            tuple(po_ids),
+        )
+        all_lines = cursor.fetchall()
+        for lr in all_lines:
+            lines_by_po.setdefault(lr["purchase_order_id"], []).append(lr)
+
+        line_ids = [lr["id"] for lr in all_lines]
+        if line_ids:
+            line_placeholders = ",".join(["%s"] * len(line_ids))
+            cursor.execute(
+                f"SELECT * FROM milestones WHERE product_line_id IN ({line_placeholders}) ORDER BY stage_order ASC",
+                tuple(line_ids),
+            )
+            all_ms = cursor.fetchall()
+            for mr in all_ms:
+                ms_by_line.setdefault(mr["product_line_id"], []).append(mr)
+
+            cursor.execute(
+                f"SELECT * FROM materials WHERE product_line_id IN ({line_placeholders})",
+                tuple(line_ids),
+            )
+            for mat in cursor.fetchall():
+                mats_by_line.setdefault(mat["product_line_id"], []).append(mat)
+
+            ms_ids = [mr["id"] for mr in all_ms]
+            if ms_ids:
+                ms_placeholders = ",".join(["%s"] * len(ms_ids))
+                cursor.execute(
+                    f"SELECT * FROM subdivisions WHERE milestone_id IN ({ms_placeholders}) ORDER BY created_at ASC",
+                    tuple(ms_ids),
+                )
+                for sr in cursor.fetchall():
+                    subs_by_ms.setdefault(sr["milestone_id"], []).append(sr)
+
+        try:
+            cursor.execute(
+                f"SELECT * FROM cancellation_requests WHERE purchase_order_id IN ({po_placeholders}) ORDER BY requested_at DESC",
+                tuple(po_ids),
+            )
+            for cr in cursor.fetchall():
+                po_key = cr.get("purchase_order_id")
+                if po_key and po_key not in cr_by_po:
+                    cr_by_po[po_key] = cr
+        except Exception:
+            pass
+
+        try:
+            cursor.execute(
+                f"SELECT * FROM baseline_revisions WHERE purchase_order_id IN ({po_placeholders}) ORDER BY revision_number ASC",
+                tuple(po_ids),
+            )
+            all_revs = cursor.fetchall()
+            for rr in all_revs:
+                revs_by_po.setdefault(rr["purchase_order_id"], []).append(rr)
+            rev_ids = [rr["id"] for rr in all_revs]
+            if rev_ids:
+                rev_placeholders = ",".join(["%s"] * len(rev_ids))
+                cursor.execute(
+                    f"SELECT * FROM baseline_revision_changes WHERE baseline_revision_id IN ({rev_placeholders})",
+                    tuple(rev_ids),
+                )
+                for ch in cursor.fetchall():
+                    changes_by_rev.setdefault(ch["baseline_revision_id"], []).append(ch)
+        except Exception:
+            pass
+
+        try:
+            cursor.execute(
+                f"SELECT * FROM po_attachments WHERE purchase_order_id IN ({po_placeholders}) ORDER BY uploaded_at ASC",
+                tuple(po_ids),
+            )
+            for att in cursor.fetchall():
+                atts_by_po.setdefault(att["purchase_order_id"], []).append(att)
+        except Exception:
+            pass
+
     orders = []
     for po_row in po_rows:
-        with conn.cursor() as cursor:
-            cursor.execute(
-                "SELECT * FROM product_lines WHERE purchase_order_id = %s ORDER BY line_number ASC",
-                (po_row["id"],),
-            )
-            line_rows = cursor.fetchall()
+        line_rows = lines_by_po.get(po_row["id"], [])
 
         product_lines = []
         for line_row in line_rows:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT * FROM milestones WHERE product_line_id = %s ORDER BY stage_order ASC",
-                    (line_row["id"],),
-                )
-                ms_rows = cursor.fetchall()
-                cursor.execute(
-                    "SELECT * FROM materials WHERE product_line_id = %s",
-                    (line_row["id"],),
-                )
-                mat_rows = cursor.fetchall()
+            ms_rows = ms_by_line.get(line_row["id"], [])
+            mat_rows = mats_by_line.get(line_row["id"], [])
 
             milestones = []
             for m in ms_rows:
-                with conn.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT * FROM subdivisions WHERE milestone_id = %s ORDER BY created_at ASC",
-                        (m["id"],),
-                    )
-                    sub_rows = cursor.fetchall()
+                sub_rows = subs_by_ms.get(m["id"], [])
 
                 sub_tabs = m.get("assembly_sub_tabs")
                 if isinstance(sub_tabs, str):
@@ -592,72 +664,50 @@ def load_orders_from_db(conn: pymysql.connections.Connection, org_id: str) -> li
 
         # Cancellation request for this PO
         cancellation_request = None
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT * FROM cancellation_requests WHERE purchase_order_id = %s ORDER BY requested_at DESC LIMIT 1",
-                    (po_row["id"],),
-                )
-                cr = cursor.fetchone()
-            if cr:
-                cancellation_request = {
-                    "id": cr["id"],
-                    "poId": cr.get("purchase_order_id"),
-                    "poNumber": cr.get("po_number"),
-                    "customerName": cr.get("customer_name"),
-                    "requestedBy": cr.get("requested_by"),
-                    "requestedRole": cr.get("requested_role") or "Buyer",
-                    "requestedAt": cr["requested_at"].isoformat() if hasattr(cr.get("requested_at"), "isoformat") else str(cr.get("requested_at","")),
-                    "reason": cr.get("reason"),
-                    "status": cr.get("status"),
-                    "decisionBy": cr.get("decision_by") or cr.get("approved_by") or None,
-                    "decisionAt": cr["decision_at"].isoformat() if hasattr(cr.get("decision_at"), "isoformat") else (cr.get("decision_at") or cr.get("approved_at") or None),
-                    "decisionNotes": cr.get("decision_notes") or cr.get("notes") or None,
-                    "actionTaken": cr.get("action_taken") or None,
-                    "approvedBy": cr.get("decision_by") or cr.get("approved_by") or None,
-                    "approvedAt": cr["decision_at"].isoformat() if hasattr(cr.get("decision_at"), "isoformat") else (cr.get("decision_at") or cr.get("approved_at") or None),
-                    "notes": cr.get("decision_notes") or cr.get("notes") or None,
-                }
-        except Exception:
-            pass
+        cr = cr_by_po.get(po_row["id"])
+        if cr:
+            cancellation_request = {
+                "id": cr["id"],
+                "poId": cr.get("purchase_order_id"),
+                "poNumber": cr.get("po_number"),
+                "customerName": cr.get("customer_name"),
+                "requestedBy": cr.get("requested_by"),
+                "requestedRole": cr.get("requested_role") or "Buyer",
+                "requestedAt": cr["requested_at"].isoformat() if hasattr(cr.get("requested_at"), "isoformat") else str(cr.get("requested_at","")),
+                "reason": cr.get("reason"),
+                "status": cr.get("status"),
+                "decisionBy": cr.get("decision_by") or cr.get("approved_by") or None,
+                "decisionAt": cr["decision_at"].isoformat() if hasattr(cr.get("decision_at"), "isoformat") else (cr.get("decision_at") or cr.get("approved_at") or None),
+                "decisionNotes": cr.get("decision_notes") or cr.get("notes") or None,
+                "actionTaken": cr.get("action_taken") or None,
+                "approvedBy": cr.get("decision_by") or cr.get("approved_by") or None,
+                "approvedAt": cr["decision_at"].isoformat() if hasattr(cr.get("decision_at"), "isoformat") else (cr.get("decision_at") or cr.get("approved_at") or None),
+                "notes": cr.get("decision_notes") or cr.get("notes") or None,
+            }
 
         # Revisions for this PO
         revisions = []
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT * FROM baseline_revisions WHERE purchase_order_id = %s ORDER BY revision_number ASC",
-                    (po_row["id"],),
-                )
-                rev_rows = cursor.fetchall()
-            for r_row in rev_rows:
-                with conn.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT * FROM baseline_revision_changes WHERE baseline_revision_id = %s",
-                        (r_row["id"],),
-                    )
-                    ch_rows = cursor.fetchall()
-                revisions.append({
-                    "revNumber": int(r_row.get("revision_number") or 0),
-                    "requestedBy": r_row.get("requested_by") or "Project Management",
-                    "approvedBy": r_row.get("approved_by") or "Project Management",
-                    "approvedAt": r_row["approved_at"].isoformat() if hasattr(r_row.get("approved_at"), "isoformat") else str(r_row.get("approved_at") or ""),
-                    "reason": r_row.get("reason") or "",
-                    "docRef": r_row.get("document_reference") or "",
-                    "changes": [
-                        {
-                            "lineId": ch.get("product_line_id"),
-                            "milestoneKey": ch.get("milestone_key"),
-                            "oldDurationDays": int(ch.get("old_duration_days") or 0),
-                            "newDurationDays": int(ch.get("new_duration_days") or 0),
-                            "oldBaselineEndDate": format_db_date(ch.get("old_baseline_end_date")),
-                            "newBaselineEndDate": format_db_date(ch.get("new_baseline_end_date")),
-                        }
-                        for ch in ch_rows
-                    ],
-                })
-        except Exception:
-            pass
+        for r_row in revs_by_po.get(po_row["id"], []):
+            ch_rows = changes_by_rev.get(r_row["id"], [])
+            revisions.append({
+                "revNumber": int(r_row.get("revision_number") or 0),
+                "requestedBy": r_row.get("requested_by") or "Project Management",
+                "approvedBy": r_row.get("approved_by") or "Project Management",
+                "approvedAt": r_row["approved_at"].isoformat() if hasattr(r_row.get("approved_at"), "isoformat") else str(r_row.get("approved_at") or ""),
+                "reason": r_row.get("reason") or "",
+                "docRef": r_row.get("document_reference") or "",
+                "changes": [
+                    {
+                        "lineId": ch.get("product_line_id"),
+                        "milestoneKey": ch.get("milestone_key"),
+                        "oldDurationDays": int(ch.get("old_duration_days") or 0),
+                        "newDurationDays": int(ch.get("new_duration_days") or 0),
+                        "oldBaselineEndDate": format_db_date(ch.get("old_baseline_end_date")),
+                        "newBaselineEndDate": format_db_date(ch.get("new_baseline_end_date")),
+                    }
+                    for ch in ch_rows
+                ],
+            })
 
         if not revisions:
             revisions = [
@@ -673,24 +723,16 @@ def load_orders_from_db(conn: pymysql.connections.Connection, org_id: str) -> li
             ]
 
         # Attachments for this PO
-        attachments = []
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT * FROM po_attachments WHERE purchase_order_id = %s ORDER BY uploaded_at ASC",
-                    (po_row["id"],),
-                )
-                att_rows = cursor.fetchall()
-            for att in att_rows:
-                attachments.append({
-                    "id": att["id"],
-                    "name": att.get("file_name") or "attachment",
-                    "type": att.get("attachment_type") or "General",
-                    "size": att.get("file_size") or "",
-                    "uploadedAt": att["uploaded_at"].isoformat() if hasattr(att.get("uploaded_at"), "isoformat") else str(att.get("uploaded_at") or ""),
-                })
-        except Exception:
-            pass
+        attachments = [
+            {
+                "id": att["id"],
+                "name": att.get("file_name") or "attachment",
+                "type": att.get("attachment_type") or "General",
+                "size": att.get("file_size") or "",
+                "uploadedAt": att["uploaded_at"].isoformat() if hasattr(att.get("uploaded_at"), "isoformat") else str(att.get("uploaded_at") or ""),
+            }
+            for att in atts_by_po.get(po_row["id"], [])
+        ]
 
         order_obj: dict = {
             "id": po_row["id"],
@@ -736,6 +778,25 @@ def delete_order_from_db(conn: pymysql.connections.Connection, org_id: str, orde
     with conn.cursor() as cursor:
         cursor.execute(
             "DELETE FROM purchase_orders WHERE organization_id = %s AND id = %s",
+            (org_id, row["id"]),
+        )
+    conn.commit()
+    return True
+
+
+def delete_product_from_db(conn: pymysql.connections.Connection, org_id: str, product_id: str) -> bool:
+    db_id = to_db_id(product_id, "prd")
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "SELECT id FROM product_catalog WHERE organization_id = %s AND (id = %s OR id = %s) LIMIT 1",
+            (org_id, product_id, db_id),
+        )
+        row = cursor.fetchone()
+    if not row:
+        return False
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "DELETE FROM product_catalog WHERE organization_id = %s AND id = %s",
             (org_id, row["id"]),
         )
     conn.commit()
@@ -791,7 +852,7 @@ def save_products_to_db(conn: pymysql.connections.Connection, org_id: str, produ
 def load_products_from_db(conn: pymysql.connections.Connection, org_id: str) -> list[dict]:
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT * FROM product_catalog WHERE organization_id = %s OR organization_id = 'local-development' OR organization_id = 'circor-flow-technologies' ORDER BY product_name ASC",
+            "SELECT * FROM product_catalog WHERE organization_id = %s ORDER BY product_name ASC",
             (org_id,),
         )
         rows = cursor.fetchall()
@@ -881,7 +942,7 @@ def save_templates_to_db(conn: pymysql.connections.Connection, org_id: str, temp
 def load_templates_from_db(conn: pymysql.connections.Connection, org_id: str) -> list[dict]:
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT * FROM category_templates WHERE organization_id = %s OR organization_id = 'local-development' OR organization_id = 'circor-flow-technologies' ORDER BY category_name ASC",
+            "SELECT * FROM category_templates WHERE organization_id = %s ORDER BY category_name ASC",
             (org_id,),
         )
         rows = cursor.fetchall()
@@ -953,7 +1014,7 @@ def save_audit_logs_to_db(conn: pymysql.connections.Connection, org_id: str, log
 def load_audit_logs_from_db(conn: pymysql.connections.Connection, org_id: str) -> list[dict]:
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT * FROM audit_logs WHERE organization_id = %s OR organization_id = 'local-development' OR organization_id = 'circor-flow-technologies' ORDER BY created_at DESC LIMIT 500",
+            "SELECT * FROM audit_logs WHERE organization_id = %s ORDER BY created_at DESC LIMIT 500",
             (org_id,),
         )
         rows = cursor.fetchall()
@@ -1023,7 +1084,7 @@ def save_rectifications_to_db(conn: pymysql.connections.Connection, org_id: str,
 def load_rectifications_from_db(conn: pymysql.connections.Connection, org_id: str) -> list[dict]:
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT * FROM rectification_actions WHERE organization_id = %s OR organization_id = 'local-development' OR organization_id = 'circor-flow-technologies' ORDER BY suggested_at DESC",
+            "SELECT * FROM rectification_actions WHERE organization_id = %s ORDER BY suggested_at DESC",
             (org_id,),
         )
         rows = cursor.fetchall()
@@ -1135,7 +1196,7 @@ def save_cancellations_to_db(conn: pymysql.connections.Connection, org_id: str, 
 def load_cancellations_from_db(conn: pymysql.connections.Connection, org_id: str) -> list[dict]:
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT * FROM cancellation_requests WHERE organization_id = %s OR organization_id = 'local-development' OR organization_id = 'circor-flow-technologies' ORDER BY requested_at DESC",
+            "SELECT * FROM cancellation_requests WHERE organization_id = %s ORDER BY requested_at DESC",
             (org_id,),
         )
         rows = cursor.fetchall()
