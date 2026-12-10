@@ -34,7 +34,7 @@ interface MaterialFormItem {
 export const ProductCatalogModule: React.FC = () => {
   const { products, createProduct, updateProduct, deleteProduct, activeRole } = useApp();
 
-  const isAdmin = activeRole === 'Project Management';
+  const isAdmin = activeRole === 'Project Management' || activeRole === 'Project Manager (PM Baseline)';
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -85,7 +85,10 @@ export const ProductCatalogModule: React.FC = () => {
     'Standard Flow Valves & Systems'
   ];
 
-  const categories = ['All', ...standardCategories];
+  const categories = [
+    'All',
+    ...Array.from(new Set([...standardCategories, ...products.map(p => p.category).filter(Boolean)]))
+  ];
 
   const formatLeadTime = (days: number): string => {
     if (days >= 7 && days % 7 === 0) {
@@ -105,13 +108,19 @@ export const ProductCatalogModule: React.FC = () => {
     return m.leadTimeUnit === 'Weeks' ? val * 7 : val;
   };
 
-  // Dynamic calculation of critical path material lead time
+  // Dynamic calculation of critical path material lead time (0 when no raw materials)
+  const criticalMaterial = materials.find(m => m.isCriticalPath) || materials[0];
   const maxMatLeadDays = materials.length > 0
-    ? Math.max(...materials.map(getMaterialDays), 1)
-    : 14;
+    ? Math.max(...materials.filter(m => m.isCriticalPath).map(getMaterialDays), ...materials.map(getMaterialDays), 1)
+    : 0;
+  const activeCriticalDays = materials.length > 0
+    ? (materials.some(m => m.isCriticalPath)
+        ? Math.max(...materials.filter(m => m.isCriticalPath).map(getMaterialDays), 1)
+        : maxMatLeadDays)
+    : 0;
 
   // Total calculated days = Critical Material Lead Time + Manufacturing/Assembly Lead Time
-  const calculatedTotalDays = Math.max(1, maxMatLeadDays + Math.max(0, Number(manufacturingDays) || 0));
+  const calculatedTotalDays = Math.max(1, activeCriticalDays + Math.max(0, Number(manufacturingDays) || 0));
 
   // Auto-sync total lead time when materials or manufacturing duration changes
   useEffect(() => {
@@ -210,12 +219,49 @@ export const ProductCatalogModule: React.FC = () => {
 
   const handleMaterialChange = (id: string, field: keyof MaterialFormItem, value: any) => {
     setMaterials(prev => {
-      const updated = prev.map(m => m.id === id ? { ...m, [field]: value } : m);
+      const updated = prev.map(m => {
+        if (m.id !== id) {
+          return field === 'isCriticalPath' && value === true ? { ...m, isCriticalPath: false } : m;
+        }
+        if (field === 'leadTimeUnit') {
+          const nextUnit = value as 'Days' | 'Weeks';
+          if (nextUnit !== m.leadTimeUnit) {
+            const currentDays = getMaterialDays(m);
+            const nextVal = nextUnit === 'Weeks'
+              ? Math.max(0.5, Number((currentDays / 7).toFixed(1)))
+              : Math.max(1, Math.round(currentDays));
+            return { ...m, leadTimeUnit: nextUnit, leadTimeValue: nextVal };
+          }
+        }
+        return { ...m, [field]: value };
+      });
       if (field === 'leadTimeValue' || field === 'leadTimeUnit') {
         return syncCriticalPathFlag(updated);
       }
       return updated;
     });
+  };
+
+  const handleTotalLeadTimeChange = (rawValue: number) => {
+    const val = Math.max(0.5, Number(rawValue) || 1);
+    setLeadTimeValue(val);
+    const totalDays = Math.max(1, Math.round(leadTimeUnit === 'Weeks' ? val * 7 : val));
+    const syncedMfg = Math.max(1, totalDays - activeCriticalDays);
+    setManufacturingDays(syncedMfg);
+    setIsAutoCalc(totalDays === activeCriticalDays + syncedMfg);
+  };
+
+  const handleLeadTimeUnitChange = (nextUnit: 'Days' | 'Weeks') => {
+    if (nextUnit === leadTimeUnit) return;
+    const currentDays = leadTimeUnit === 'Weeks'
+      ? Math.max(1, Math.round(Number(leadTimeValue) * 7))
+      : Math.max(1, Math.round(Number(leadTimeValue)));
+    setLeadTimeUnit(nextUnit);
+    if (nextUnit === 'Weeks') {
+      setLeadTimeValue(Number((currentDays / 7).toFixed(1)));
+    } else {
+      setLeadTimeValue(currentDays);
+    }
   };
 
   const openAddModal = () => {
@@ -270,7 +316,9 @@ export const ProductCatalogModule: React.FC = () => {
     setMaterials(mats);
 
     // Calculate or restore manufacturing duration
-    const matMaxDays = Math.max(...mats.map(m => m.leadTimeUnit === 'Weeks' ? m.leadTimeValue * 7 : m.leadTimeValue), 14);
+    const matMaxDays = mats.length > 0
+      ? Math.max(...mats.map(m => m.leadTimeUnit === 'Weeks' ? m.leadTimeValue * 7 : m.leadTimeValue), 1)
+      : 0;
     const restoredMfg = typeof prd.manufacturingLeadTimeDays === 'number'
       ? prd.manufacturingLeadTimeDays
       : Math.max(1, prd.totalLeadTimeDays - matMaxDays);
@@ -294,6 +342,7 @@ export const ProductCatalogModule: React.FC = () => {
     const mapped = valid.map(m => {
       const days = m.leadTimeUnit === 'Weeks' ? Number(m.leadTimeValue || 1) * 7 : Number(m.leadTimeValue || 1);
       return {
+        id: m.id,
         itemCode: m.itemCode.trim(),
         description: m.description.trim() || `${productName.trim()} Raw Part`,
         supplierName: m.supplierName.trim() || 'Approved Supplier',
@@ -623,24 +672,26 @@ export const ProductCatalogModule: React.FC = () => {
       <div className="grid grid-cols-3 gap-3 pt-1 text-center font-mono">
         <div className="bg-white/80 border border-rose-200 rounded-lg p-2.5">
           <div className="text-[10px] text-slate-500 font-bold uppercase">Critical Material Lead Time</div>
-          <div className="text-sm font-black text-rose-700 mt-0.5">{maxMatLeadDays} Days</div>
-          <div className="text-[10px] text-slate-400">({(maxMatLeadDays / 7).toFixed(1)} Weeks)</div>
+          <div className="text-sm font-black text-rose-700 mt-0.5">{activeCriticalDays} Days</div>
+          <div className="text-[10px] text-slate-400">
+            ({(activeCriticalDays / 7).toFixed(1)} Weeks){criticalMaterial?.itemCode ? ` • ${criticalMaterial.itemCode}` : ''}
+          </div>
         </div>
 
         <div className="bg-white/80 border border-blue-200 rounded-lg p-2.5">
           <div className="text-[10px] text-slate-500 font-bold uppercase">Manufacturing & Testing</div>
           <div className="text-sm font-black text-blue-700 mt-0.5">{manufacturingDays} Days</div>
-          <div className="text-[10px] text-slate-400">({(manufacturingDays / 7).toFixed(1)} Weeks)</div>
+          <div className="text-[10px] text-slate-400">({(manufacturingDays / 7).toFixed(1)} Weeks) • {designType}</div>
         </div>
 
         <div className="bg-white/90 border border-emerald-300 rounded-lg p-2.5 ring-1 ring-emerald-300">
           <div className="text-[10px] text-emerald-800 font-bold uppercase">Calculated Product Lead Time</div>
           <div className="text-sm font-black text-emerald-800 mt-0.5">{calculatedTotalDays} Days</div>
-          <div className="text-[10px] text-emerald-600">({(calculatedTotalDays / 7).toFixed(1)} Weeks)</div>
+          <div className="text-[10px] text-emerald-600">({(calculatedTotalDays / 7).toFixed(1)} Weeks) • {materials.length} BOM</div>
         </div>
       </div>
       <p className="text-[10px] text-slate-600">
-        Formula: <span className="font-semibold text-rose-800">{maxMatLeadDays}d (Material GRN)</span> + <span className="font-semibold text-blue-800">{manufacturingDays}d (Machining, Assembly, QC, Painting, IRN, Dispatch)</span> = <span className="font-bold text-emerald-900">{calculatedTotalDays} Days</span> baseline duration.
+        Formula: <span className="font-semibold text-rose-800">{activeCriticalDays}d (Sub-Supplier / Material BOM)</span> + <span className="font-semibold text-blue-800">{manufacturingDays}d (Machining, Assembly, QC, Painting, IRN, Dispatch)</span> = <span className="font-bold text-emerald-900">{calculatedTotalDays} Days</span> baseline duration.
       </p>
     </div>
   );
@@ -948,17 +999,14 @@ export const ProductCatalogModule: React.FC = () => {
                       min={1}
                       step="any"
                       value={leadTimeValue}
-                      onChange={(e) => {
-                        setIsAutoCalc(false);
-                        setLeadTimeValue(Number(e.target.value));
-                      }}
+                      onChange={(e) => handleTotalLeadTimeChange(Number(e.target.value))}
                       className={`w-full px-3.5 py-2.5 border rounded-xl text-xs font-mono font-bold ${
                         isAutoCalc ? 'bg-emerald-50/50 border-emerald-300 text-emerald-900' : 'bg-slate-50 border-slate-300 text-slate-900'
                       }`}
                     />
                     <select
                       value={leadTimeUnit}
-                      onChange={(e) => setLeadTimeUnit(e.target.value as 'Days' | 'Weeks')}
+                      onChange={(e) => handleLeadTimeUnitChange(e.target.value as 'Days' | 'Weeks')}
                       className="px-3 py-2.5 bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 cursor-pointer"
                     >
                       <option value="Weeks">Weeks</option>
@@ -1140,17 +1188,14 @@ export const ProductCatalogModule: React.FC = () => {
                       min={1}
                       step="any"
                       value={leadTimeValue}
-                      onChange={(e) => {
-                        setIsAutoCalc(false);
-                        setLeadTimeValue(Number(e.target.value));
-                      }}
+                      onChange={(e) => handleTotalLeadTimeChange(Number(e.target.value))}
                       className={`w-full px-3.5 py-2.5 border rounded-xl text-xs font-mono font-bold ${
                         isAutoCalc ? 'bg-emerald-50/50 border-emerald-300 text-emerald-900' : 'bg-slate-50 border-slate-300 text-slate-900'
                       }`}
                     />
                     <select
                       value={leadTimeUnit}
-                      onChange={(e) => setLeadTimeUnit(e.target.value as 'Days' | 'Weeks')}
+                      onChange={(e) => handleLeadTimeUnitChange(e.target.value as 'Days' | 'Weeks')}
                       className="px-3 py-2.5 bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 cursor-pointer"
                     >
                       <option value="Weeks">Weeks</option>

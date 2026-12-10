@@ -830,10 +830,21 @@ def save_products_to_db(conn: pymysql.connections.Connection, org_id: str, produ
                  prod.get("category",""), prod.get("designType","Existing Design"),
                  lead_time, prod.get("description","")),
             )
-            for mat in (prod.get("materials") or prod.get("bomMaterials") or []):
-                if not mat.get("id"):
-                    continue
-                mat_id = to_db_id(mat["id"], "pcm")
+            if "defaultMaterials" in prod and isinstance(prod["defaultMaterials"], list):
+                raw_mats = prod["defaultMaterials"]
+            elif "materials" in prod and isinstance(prod["materials"], list):
+                raw_mats = prod["materials"]
+            elif "bomMaterials" in prod and isinstance(prod["bomMaterials"], list):
+                raw_mats = prod["bomMaterials"]
+            else:
+                raw_mats = []
+
+            cursor.execute(
+                "DELETE FROM product_catalog_materials WHERE organization_id = %s AND product_id = %s",
+                (org_id, prod_id),
+            )
+            for idx, mat in enumerate(raw_mats):
+                mat_id = to_db_id(mat.get("id") or f"{prod_id}-m{idx}", "pcm")
                 cursor.execute(
                     """INSERT INTO product_catalog_materials (id,organization_id,product_id,item_code,
                     description,supplier_name,lead_time_days,is_critical_path)
@@ -882,6 +893,13 @@ def load_products_from_db(conn: pymysql.connections.Connection, org_id: str) -> 
         except Exception:
             pass
 
+        total_lt = int(row.get("total_lead_time_days") or row.get("lead_time_days") or 0)
+        crit_mat_days = max(
+            (m["leadTimeDays"] for m in materials if m.get("isCriticalPath")),
+            default=max((m["leadTimeDays"] for m in materials), default=0),
+        )
+        mfg_days = max(1, total_lt - crit_mat_days) if total_lt > 0 else 24
+
         result.append({
             "id": row["id"],
             "code": row.get("product_code",""),
@@ -891,9 +909,11 @@ def load_products_from_db(conn: pymysql.connections.Connection, org_id: str) -> 
             "category": row.get("category",""),
             "designType": row.get("design_type","Existing Design"),
             "description": row.get("description",""),
-            "totalLeadTimeDays": int(row.get("total_lead_time_days") or row.get("lead_time_days") or 0),
-            "leadTimeDays": int(row.get("total_lead_time_days") or row.get("lead_time_days") or 0),
+            "totalLeadTimeDays": total_lt,
+            "leadTimeDays": total_lt,
+            "manufacturingLeadTimeDays": mfg_days,
             "isActive": True,
+            "defaultMaterials": materials,
             "bomMaterials": materials,
             "materials": materials,
         })

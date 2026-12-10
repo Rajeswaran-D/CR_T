@@ -1,0 +1,27 @@
+{
+  "pass": "referee",
+  "confirmed": [
+    {
+      "id": "PC-001",
+      "severity": "critical",
+      "file": "backend/mysql_adapter.py",
+      "line": 833,
+      "summary": "save_products_to_db reads materials/bomMaterials instead of defaultMaterials, skips materials without id, and never deletes removed materials from product_catalog_materials on edit; load_products_from_db omits defaultMaterials and manufacturingLeadTimeDays."
+    },
+    {
+      "id": "PC-002",
+      "severity": "high",
+      "file": "src/components/modules/ProductCatalogModule.tsx",
+      "line": 307,
+      "summary": "buildMaterialsPayload() omits id on each material item, and handleUpdateProduct() skips duplicate productCode validation."
+    },
+    {
+      "id": "PC-003",
+      "severity": "medium",
+      "file": "src/components/modules/ProductCatalogModule.tsx",
+      "line": 37,
+      "summary": "isAdmin only checked 'Project Management', locking Edit/Delete for 'Project Manager (PM Baseline)' while '+ Add New Product' remained accessible."
+    }
+  ],
+  "dismissed": []
+}
