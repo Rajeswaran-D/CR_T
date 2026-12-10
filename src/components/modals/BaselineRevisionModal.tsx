@@ -65,7 +65,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
       poDate: po.poDate || todayLocal(),
       corbEndDate,
       deliveryDate: po.committedDeliveryDate,
-      materials: line1?.materials
+      materials: po.productLines.flatMap(l => l.materials || [])
     });
 
     const initialMap: { [key: string]: number } = {};
@@ -148,7 +148,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
     poDate: po.poDate || today,
     corbEndDate: baselineStartDate || corbEndDate,
     deliveryDate: po.committedDeliveryDate,
-    materials: line1?.materials,
+    materials: po.productLines.flatMap(l => l.materials || []),
     customDurations: masterDurations,
     autoFit: !isManualMode
   });
@@ -272,7 +272,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
       poDate: po.poDate || today,
       corbEndDate: baselineStartDate || corbEndDate,
       deliveryDate: po.committedDeliveryDate,
-      materials: line1?.materials,
+      materials: po.productLines.flatMap(l => l.materials || []),
       autoFit: true
     });
 

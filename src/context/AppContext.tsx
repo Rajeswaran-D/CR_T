@@ -2362,6 +2362,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lineId
       });
 
+      const lineMatLead = lineMaterials.length > 0
+        ? Math.max(...lineMaterials.map(m => Number(m.leadTimeDays) || 0), 14)
+        : 14;
+      const lineMfgLead = catalogItem?.manufacturingLeadTimeDays
+        ?? (catalogItem ? Math.max(1, catalogItem.totalLeadTimeDays - lineMatLead) : (designType === 'New Design' ? 45 : 24));
+      const lineTotalLead = designType === 'New Design'
+        ? Math.max(90, lineMatLead + lineMfgLead)
+        : Math.max(catalogItem?.totalLeadTimeDays || 42, lineMatLead + lineMfgLead);
+
       return {
         lineId,
         lineNumber: `LINE-${String(idx + 1).padStart(2, '0')}`,
@@ -2370,15 +2379,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         qty: line.qty || 1,
         designType,
         materials: lineMaterials,
-        template: tmpl
+        template: tmpl,
+        lineTotalLead
       };
     });
 
-    // Derive unified PO Master Baseline duration envelope across all products
+    // Derive unified PO Master Baseline duration envelope from the MAX lead time among all product lines
     const maxMatLeadTime = Math.max(
       ...rawLines.flatMap(l => l.materials.map(m => m.leadTimeDays)),
       14
     );
+    const maxOrderLeadDays = Math.max(...rawLines.map(l => l.lineTotalLead), 1);
+    const effectiveTargetEndDate = (newPoData.committedDeliveryDate && isValidDateString(newPoData.committedDeliveryDate))
+      ? newPoData.committedDeliveryDate
+      : addDays(effectivePoDate, Math.max(0, maxOrderLeadDays - 1));
 
     const masterProductLines = rawLines.map((raw) => {
       const milestones = buildTemplateSchedule({
@@ -2387,7 +2401,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         materials: raw.materials.length > 0 ? raw.materials : [{ leadTimeDays: maxMatLeadTime } as any],
         startDate: effectivePoDate,
         lineId: raw.lineId,
-        targetEndDate: newPoData.committedDeliveryDate
+        targetEndDate: effectiveTargetEndDate
       });
 
       // Milestone 1 (Customer Purchase Order Intake) is completed upon order creation in the PO module

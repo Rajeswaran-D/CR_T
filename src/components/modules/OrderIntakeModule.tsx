@@ -84,11 +84,8 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
   };
 
   const getDeadline = (): string => {
-    let maxLeadTime = 42;
-    for (const l of lines) {
-      const { totalLead } = getLineLeadTime(l);
-      maxLeadTime = Math.max(maxLeadTime, totalLead);
-    }
+    if (lines.length === 0) return addDays(poStartDate || today, 41);
+    const maxLeadTime = Math.max(...lines.map(l => getLineLeadTime(l).totalLead));
     return addDays(poStartDate || today, Math.max(0, maxLeadTime - 1));
   };
 
