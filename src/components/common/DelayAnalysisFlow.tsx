@@ -81,7 +81,7 @@ function extractLineDelayFlow(po: PurchaseOrder, line: ProductLine): {
     const ms = milestones[i];
     const prevMs = i > 0 ? milestones[i - 1] : null;
 
-    const isMaterialStage = ms.key === 'material_receipt' || ms.key === 'raw_material';
+    const isMaterialStage = ms.key === 'sub_supplier_po' || ms.key === 'raw_material';
     const criticalMat = isMaterialStage
       ? (line.materials?.find(m => m.isCriticalPath) || line.materials?.[0])
       : undefined;

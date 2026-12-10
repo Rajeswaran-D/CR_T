@@ -1,0 +1,39 @@
+{
+  "pass": "hunter",
+  "scope": [
+    "src/services/calculationEngine.ts",
+    "src/components/common/DelayAnalysisFlow.tsx",
+    "src/components/modules/BaselinePlanningModule.tsx",
+    "src/components/modals/BaselineRevisionModal.tsx",
+    "src/components/modules/MilestoneModuleView.tsx"
+  ],
+  "findings": [
+    {
+      "id": "BH-001",
+      "title": "False delay in Material Receipt (Stage 7) due to stale isMaterialStage key check",
+      "severity": "high",
+      "category": "logic",
+      "file": "src/services/calculationEngine.ts",
+      "line": 782,
+      "evidence": "const isMaterialStage = ms.key === 'material_receipt' || ms.key === 'raw_material'; causes recalculateProductLine (lines 810-839) to overwrite Stage 7 material_receipt forecastEnd and varianceDays using Stage 6 sub_supplier_po materials data. Same stale check exists in src/components/common/DelayAnalysisFlow.tsx:84."
+    },
+    {
+      "id": "BH-002",
+      "title": "Actual delivery date missing or hidden behind revised/committed delivery in Baseline UI",
+      "severity": "medium",
+      "category": "logic",
+      "file": "src/components/modules/BaselinePlanningModule.tsx",
+      "line": 205,
+      "evidence": "Active orders row renders Delivery: {po.revisedDeliveryDate || po.committedDeliveryDate}, omitting po.actualDeliveryDate / lastMilestone?.actualEndDate. Section 1 (line 111) and Section 3 (line 340) also omit po.actualDeliveryDate precedence, and BaselineRevisionModal.tsx (line 434) omits actualDeliveryDate when set."
+    },
+    {
+      "id": "BH-003",
+      "title": "Accelerated ('X days faster') stage/order completion not displayed in Baseline UI",
+      "severity": "medium",
+      "category": "logic",
+      "file": "src/components/modules/BaselinePlanningModule.tsx",
+      "line": 103,
+      "evidence": "BaselinePlanningModule.tsx lines 98-104, 182-192, and 321-335 only render delay (>0) or generic On Time badges, never showing 'X days faster' when a stage or order completes ahead of committed baseline. BaselineRevisionModal.tsx:574 renders '{varianceDays}d Recovered' instead of 'X days faster' and misses actualEndDate < committedBaselineEndDate."
+    }
+  ]
+}

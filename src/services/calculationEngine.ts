@@ -779,7 +779,7 @@ export function recalculateProductLine(
     // A milestone always occupies at least one day, so its start can never equal
     // (or overtake) its own end.
     const duration = Math.max(1, ms.committedDurationDays || 1);
-    const isMaterialStage = ms.key === 'material_receipt' || ms.key === 'raw_material';
+    const isMaterialStage = ms.key === 'sub_supplier_po' || ms.key === 'raw_material';
     const startDelay = (ms.committedBaselineStartDate && forecastStart > ms.committedBaselineStartDate)
       ? getDaysDifference(ms.committedBaselineStartDate, forecastStart)
       : 0;

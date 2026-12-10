@@ -15,8 +15,12 @@ import {
   PieChart,
   Layers,
   X,
-  FileText
+  FileText,
+  AlertTriangle
 } from 'lucide-react';
+
+const formatCurrency = (val: number): string =>
+  `$${Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 import { getPOManufacturingStatus } from '../../utils/statusUtils';
 import { getDaysDifference } from '../../services/calculationEngine';
 import { extractDelayFlow } from '../common/DelayAnalysisFlow';

@@ -91,7 +91,7 @@ _start_time = time.time()
 # Shared state cache (per org, 1 second TTL)
 # ---------------------------------------------------------------------------
 _state_cache: dict[str, dict] = {}
-CACHE_TTL_SECS = 0.2
+CACHE_TTL_SECS = 0.0
 
 
 def _invalidate_cache(org_id: str) -> None:

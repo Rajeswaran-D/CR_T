@@ -429,9 +429,12 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
                   Auto-Fit
                 </button>
               </div>
-              <div className="px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono text-cyan-900 font-extrabold flex items-center justify-between">
+              <div className="px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono text-cyan-900 font-extrabold flex items-center justify-between gap-2 flex-wrap">
                 <span>{masterCalculatedDeliveryDate}</span>
-                <span className="text-[10px] text-slate-500 font-normal">PO: {po.committedDeliveryDate}</span>
+                <span className="text-[10px] text-slate-500 font-normal">Committed: {po.committedDeliveryDate}</span>
+                {po.actualDeliveryDate && (
+                  <span className="text-[10px] text-emerald-700 font-bold">Actual: {po.actualDeliveryDate}</span>
+                )}
               </div>
               <p className="text-[9px] text-slate-500 mt-1 font-mono">
                 {masterCalculatedDeliveryDate === po.committedDeliveryDate ? '✅ Aligned with contract delivery' : `Target: ${po.committedDeliveryDate}`}
@@ -569,11 +572,17 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
                                   +{originalMs.varianceDays}d Delay
                                 </span>
                               )}
-                              {!isInitialApproval && originalMs && typeof originalMs.varianceDays === 'number' && originalMs.varianceDays < 0 && (
-                                <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                  {originalMs.varianceDays}d Recovered
-                                </span>
-                              )}
+                              {!isInitialApproval && originalMs && (() => {
+                                const fasterDays = (originalMs.actualEndDate && originalMs.committedBaselineEndDate && originalMs.actualEndDate < originalMs.committedBaselineEndDate)
+                                  ? Math.max(1, Math.round((new Date(originalMs.committedBaselineEndDate).getTime() - new Date(originalMs.actualEndDate).getTime()) / 864e5))
+                                  : (typeof originalMs.varianceDays === 'number' && originalMs.varianceDays < 0 ? Math.abs(originalMs.varianceDays) : 0);
+                                if (fasterDays <= 0) return null;
+                                return (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200" title="Stage completed ahead of committed baseline without altering baseline">
+                                    {fasterDays} {fasterDays === 1 ? 'day' : 'days'} faster
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-center">

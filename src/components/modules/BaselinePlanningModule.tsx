@@ -5,6 +5,45 @@ import { BaselineRevisionModal } from '../modals/BaselineRevisionModal';
 import { CloseOrderModal } from '../modals/CloseOrderModal';
 import type { PurchaseOrder } from '../../types';
 import { getPOManufacturingStatus } from '../../utils/statusUtils';
+import { getDaysDifference } from '../../services/calculationEngine';
+
+function getOrderBaselinePerformance(po: PurchaseOrder) {
+  const firstLine = po.productLines[0];
+  const lastMilestone = firstLine?.milestones[firstLine.milestones.length - 1];
+  const allLastDone = po.productLines.length > 0 && po.productLines.every(l => {
+    const lm = l.milestones[l.milestones.length - 1];
+    return Boolean(lm?.actualEndDate);
+  });
+  const actualDeliveryDate = po.actualDeliveryDate || (allLastDone ? lastMilestone?.actualEndDate : undefined);
+  const orderFasterDays = (actualDeliveryDate && po.committedDeliveryDate && actualDeliveryDate < po.committedDeliveryDate)
+    ? getDaysDifference(actualDeliveryDate, po.committedDeliveryDate)
+    : 0;
+
+  const fasterStages: Array<{ stageOrder: number; name: string; fasterDays: number }> = [];
+  const seenStageOrders = new Set<number>();
+  for (const line of po.productLines) {
+    for (const m of line.milestones || []) {
+      if (m.key === 'corb_release' || seenStageOrders.has(m.stageOrder)) continue;
+      if (m.status === 'Completed' || Boolean(m.actualEndDate)) {
+        const diffEnd = (m.actualEndDate && m.committedBaselineEndDate && m.actualEndDate < m.committedBaselineEndDate)
+          ? getDaysDifference(m.actualEndDate, m.committedBaselineEndDate)
+          : 0;
+        const negVar = (typeof m.varianceDays === 'number' && m.varianceDays < 0) ? Math.abs(m.varianceDays) : 0;
+        const fasterDays = Math.max(diffEnd, negVar);
+        if (fasterDays > 0) {
+          seenStageOrders.add(m.stageOrder);
+          fasterStages.push({
+            stageOrder: m.stageOrder,
+            name: m.name.replace(/^\d+\.\s*/, ''),
+            fasterDays
+          });
+        }
+      }
+    }
+  }
+
+  return { actualDeliveryDate, orderFasterDays, fasterStages };
+}
 
 export interface BaselinePlanningModuleProps {
   onNavigateModule?: (module: any) => void;
@@ -85,6 +124,7 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
               const firstLine = po.productLines[0];
               const lastMilestone = firstLine?.milestones[firstLine.milestones.length - 1];
               const statusSummary = getPOManufacturingStatus(po);
+              const { actualDeliveryDate, orderFasterDays, fasterStages } = getOrderBaselinePerformance(po);
 
               return (
                 <div key={po.id} className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-emerald-50/20 hover:bg-emerald-50/40 transition-colors">
@@ -100,7 +140,11 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
                           ? 'bg-amber-100 text-amber-900 border-amber-300' 
                           : 'bg-emerald-100 text-emerald-900 border-emerald-300'
                       }`}>
-                        {statusSummary.delayDays > 0 ? `Finished (+${statusSummary.delayDays}d variance)` : 'Finished On Time'}
+                        {statusSummary.delayDays > 0
+                          ? `Finished (+${statusSummary.delayDays}d variance)`
+                          : orderFasterDays > 0
+                            ? `Finished ${orderFasterDays} ${orderFasterDays === 1 ? 'day' : 'days'} faster`
+                            : 'Finished On Time'}
                       </span>
                     </div>
 
@@ -108,8 +152,18 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
                       <span>Cust. Ref: <strong className="text-slate-800">{po.customerPoRef || 'N/A'}</strong></span>
                       <span>Product Lines: <strong className="text-emerald-900 font-bold">{po.productLines.length} Lines ({totalQty} Pcs)</strong></span>
                       <span>Committed Delivery: <strong className="font-mono text-slate-800">{po.committedDeliveryDate}</strong></span>
-                      <span>Final Completed: <strong className="font-mono text-emerald-800 font-bold">{lastMilestone?.actualEndDate || po.revisedDeliveryDate || po.committedDeliveryDate}</strong></span>
+                      <span>Actual Delivery: <strong className="font-mono text-emerald-800 font-bold">{actualDeliveryDate || lastMilestone?.actualEndDate || 'Pending'}</strong></span>
                     </div>
+
+                    {fasterStages.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {fasterStages.map(fs => (
+                          <span key={fs.stageOrder} className="px-2 py-0.5 bg-teal-50 border border-teal-200 text-teal-800 rounded text-[10px] font-mono font-bold">
+                            Stage {fs.stageOrder} ({fs.name}): {fs.fasterDays} {fs.fasterDays === 1 ? 'day' : 'days'} faster
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Product Line Badges */}
                     <div className="flex flex-wrap gap-1.5 pt-1">
@@ -172,11 +226,12 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
               const isPending = po.status === 'Baseline Pending' && !po.isClosed;
               const statusSummary = getPOManufacturingStatus(po);
               const isDelayed = statusSummary.isDelayed;
+              const { actualDeliveryDate, orderFasterDays, fasterStages } = getOrderBaselinePerformance(po);
 
               return (
                 <div key={po.id} className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 flex-wrap">
                       <span className="font-mono font-bold text-emerald-800">{po.poNumber}</span>
                       <span className="font-semibold text-slate-900">{po.customerName}</span>
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
@@ -188,7 +243,11 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
                       }`}>
                         {isPending 
                           ? (!allCorbCompleted ? 'Awaiting CORB Release' : 'Ready for Baseline Review')
-                          : isDelayed ? `Delayed (+${statusSummary.delayDays}d)` : po.status}
+                          : isDelayed
+                            ? `Delayed (+${statusSummary.delayDays}d)`
+                            : orderFasterDays > 0
+                              ? `${po.status} (${orderFasterDays} ${orderFasterDays === 1 ? 'day' : 'days'} faster)`
+                              : po.status}
                       </span>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-600">
@@ -202,9 +261,28 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
                       <span className="font-bold text-slate-700">Planned End: <strong className="font-mono text-slate-900">{lastMilestone?.committedBaselineEndDate || po.committedDeliveryDate}</strong></span>
                       <span className="flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5" /> 
-                        Delivery: <strong className={`font-mono ${isDelayed ? 'text-rose-700 font-bold' : ''}`}>{po.revisedDeliveryDate || po.committedDeliveryDate}</strong>
+                        Committed Delivery: <strong className="font-mono text-slate-900">{po.committedDeliveryDate}</strong>
                       </span>
+                      {po.revisedDeliveryDate && po.revisedDeliveryDate !== po.committedDeliveryDate && (
+                        <span>
+                          Revised Delivery: <strong className={`font-mono ${isDelayed ? 'text-rose-700 font-bold' : 'text-amber-700 font-bold'}`}>{po.revisedDeliveryDate}</strong>
+                        </span>
+                      )}
+                      {actualDeliveryDate && (
+                        <span>
+                          Actual Delivery: <strong className="font-mono text-emerald-800 font-bold">{actualDeliveryDate}</strong>
+                        </span>
+                      )}
                     </div>
+                    {fasterStages.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {fasterStages.map(fs => (
+                          <span key={fs.stageOrder} className="px-2 py-0.5 bg-teal-50 border border-teal-200 text-teal-800 rounded text-[10px] font-mono font-bold" title="Completed ahead of committed baseline without changing baseline">
+                            Stage {fs.stageOrder} ({fs.name}): {fs.fasterDays} {fs.fasterDays === 1 ? 'day' : 'days'} faster
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {/* Baseline Revision / Manual Edit Reason */}
                     {(() => {
                       const currentBaselineEnd = lastMilestone?.committedBaselineEndDate || po.revisedDeliveryDate;
@@ -311,20 +389,30 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
               const firstLine = po.productLines[0];
               const lastMilestone = firstLine?.milestones[firstLine.milestones.length - 1];
               const statusSummary = getPOManufacturingStatus(po);
+              const { actualDeliveryDate, orderFasterDays, fasterStages } = getOrderBaselinePerformance(po);
 
               return (
                 <div key={po.id} className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white/70">
                   <div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 flex-wrap">
                       <span className="font-mono font-bold text-slate-700">{po.poNumber}</span>
                       <span className="font-semibold text-slate-800">{po.customerName}</span>
                       <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold flex items-center gap-1 ${
-                        statusSummary.delayDays > 0 ? 'bg-amber-100 border-amber-300 text-amber-900' : 'bg-slate-200 border-slate-300 text-slate-700'
+                        statusSummary.delayDays > 0
+                          ? 'bg-amber-100 border-amber-300 text-amber-900'
+                          : orderFasterDays > 0
+                            ? 'bg-teal-50 border-teal-300 text-teal-800'
+                            : 'bg-slate-200 border-slate-300 text-slate-700'
                       }`}>
                         {statusSummary.delayDays > 0 ? (
                           <>
                             <AlertTriangle className="w-3 h-3 text-amber-700" />
                             Completed by delay of {statusSummary.delayDays} days
+                          </>
+                        ) : orderFasterDays > 0 ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3 text-teal-600" />
+                            {po.isClosed ? `Closed (${orderFasterDays} ${orderFasterDays === 1 ? 'day' : 'days'} faster)` : `Completed (${orderFasterDays} ${orderFasterDays === 1 ? 'day' : 'days'} faster)`}
                           </>
                         ) : (
                           <>
@@ -337,11 +425,21 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
                     <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-500">
                       <span>Cust. Ref: <strong className="text-slate-700">{po.customerPoRef || 'N/A'}</strong></span>
                       <span>Lines: <strong className="text-slate-700">{po.productLines.length}</strong></span>
-                      <span>Final End Date: <strong className="font-mono text-slate-700">{lastMilestone?.actualEndDate || po.committedDeliveryDate}</strong></span>
+                      <span>Committed Delivery: <strong className="font-mono text-slate-700">{po.committedDeliveryDate}</strong></span>
+                      <span>Actual Delivery: <strong className="font-mono text-emerald-800 font-bold">{actualDeliveryDate || lastMilestone?.actualEndDate || po.committedDeliveryDate}</strong></span>
                       {po.closureNotes && (
                         <span className="text-emerald-800">Closure: <strong className="italic">"{po.closureNotes}"</strong></span>
                       )}
                     </div>
+                    {fasterStages.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {fasterStages.map(fs => (
+                          <span key={fs.stageOrder} className="px-2 py-0.5 bg-teal-50 border border-teal-200 text-teal-800 rounded text-[10px] font-mono font-bold">
+                            Stage {fs.stageOrder} ({fs.name}): {fs.fasterDays} {fs.fasterDays === 1 ? 'day' : 'days'} faster
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-3">

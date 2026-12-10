@@ -241,9 +241,9 @@ const emitStorageSyncStatus = (ok: boolean) => {
   } catch { }
 };
 
-const deleteOrderOnServer = (poId: string) => {
+const deleteResourceOnServer = (resource: 'orders' | 'products', id: string) => {
   const config = getStorageConfig();
-  fetch(`${config.apiBaseUrl.replace(/\/$/, '')}/orders/${encodeURIComponent(poId)}`, {
+  fetch(`${config.apiBaseUrl.replace(/\/$/, '')}/${resource}/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: {
       'X-Organization-Id': config.organizationId
@@ -252,12 +252,15 @@ const deleteOrderOnServer = (poId: string) => {
     .then(res => {
       // 404 means the backend responded but had no row — still "reachable".
       if (res.ok || res.status === 404) emitStorageSyncStatus(true);
-      else console.warn(`[Storage Sync Warning] DELETE order returned status ${res.status}`);
+      else console.warn(`[Storage Sync Warning] DELETE ${resource} returned status ${res.status}`);
     })
     .catch(err => {
-      console.warn('[Storage Sync Network Error] Failed to delete order:', err);
+      console.warn(`[Storage Sync Network Error] Failed to delete ${resource}:`, err);
     });
 };
+
+const deleteOrderOnServer = (poId: string) => deleteResourceOnServer('orders', poId);
+const deleteProductOnServer = (productId: string) => deleteResourceOnServer('products', productId);
 
 // Multi-tab real-time broadcast channel for instantaneous zero-latency sync across all open tabs
 const crossTabChannel = typeof window !== 'undefined' && 'BroadcastChannel' in window
@@ -558,7 +561,7 @@ function repairMilestonesTo14Aligned(
 
   // Otherwise, construct new aligned 14 stages while protecting physical material lead times
   const rawDurations = ALIGNED_14_STAGES.map(s => {
-    return (s.key === 'material_receipt' || s.key === 'raw_material') && rawMaterialLeadTime > 0
+    return (s.key === 'sub_supplier_po' || s.key === 'raw_material') && rawMaterialLeadTime > 0
       ? Math.max(s.durationDays, rawMaterialLeadTime)
       : s.durationDays;
   });
@@ -569,7 +572,7 @@ function repairMilestonesTo14Aligned(
 
   let scaledDurations = [...rawDurations];
   if (targetTotalDays) {
-    const matIdx = ALIGNED_14_STAGES.findIndex(s => s.key === 'material_receipt');
+    const matIdx = ALIGNED_14_STAGES.findIndex(s => s.key === 'sub_supplier_po');
     const protectedMat = Math.min(rawMaterialLeadTime, Math.max(1, targetTotalDays - (ALIGNED_14_STAGES.length - 1)));
     const nonMatRawDays = rawDurations.reduce((sum, d, idx) => idx === matIdx ? sum : sum + d, 0);
     const remainingTargetDays = Math.max(ALIGNED_14_STAGES.length - 1, targetTotalDays - protectedMat);
@@ -828,71 +831,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem('cft_active_role', role);
     } catch { }
   };
-  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(() => {
-    try {
-      const saved = localStorage.getItem('cft_pos');
-      if (saved) {
-        const parsed: PurchaseOrder[] = JSON.parse(saved);
-        const clean = parsed.filter(po => !isLegacyMockPO(po));
-        return normalizeMilestoneFlows(clean, todayLocal());
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
 
-  const [products, setProducts] = useState<ProductMasterItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('cft_products');
-      return saved ? JSON.parse(saved) : INITIAL_PRODUCTS;
-    } catch {
-      return INITIAL_PRODUCTS;
-    }
-  });
+  const [products, setProducts] = useState<ProductMasterItem[]>([]);
 
-  const [templates, setTemplates] = useState<CategoryTemplate[]>(() => {
-    try {
-      const saved = localStorage.getItem('cft_templates');
-      const parsed: CategoryTemplate[] = saved ? JSON.parse(saved) : INITIAL_TEMPLATES;
-      // Filter or fallback to ensure only the 2 distinct design types exist
-      if (Array.isArray(parsed) && parsed.length === 2 && parsed.some(t => t.designType === 'Existing Design') && parsed.some(t => t.designType === 'New Design')) {
-        return parsed;
-      }
-      return INITIAL_TEMPLATES;
-    } catch {
-      return INITIAL_TEMPLATES;
-    }
-  });
+  const [templates, setTemplates] = useState<CategoryTemplate[]>(INITIAL_TEMPLATES);
 
-  const [rectifications, setRectifications] = useState<RectificationAction[]>(() => {
-    try {
-      const saved = localStorage.getItem('cft_rectifications');
-      const parsed: RectificationAction[] = saved ? JSON.parse(saved) : INITIAL_RECTIFICATIONS;
-      return parsed.filter(r => r.id !== 'rect-101-1' && r.id !== 'rect-101-2');
-    } catch {
-      return INITIAL_RECTIFICATIONS;
-    }
-  });
+  const [rectifications, setRectifications] = useState<RectificationAction[]>([]);
 
-  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(() => {
-    try {
-      const saved = localStorage.getItem('cft_audit');
-      const parsed: AuditLogEntry[] = saved ? JSON.parse(saved) : INITIAL_AUDIT_LOG;
-      return parsed.filter(a => !a.id.startsWith('audit-'));
-    } catch {
-      return INITIAL_AUDIT_LOG;
-    }
-  });
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
 
-  const [config, setConfig] = useState<SystemConfig>(() => {
-    try {
-      const saved = localStorage.getItem('cft_config');
-      return saved ? JSON.parse(saved) : INITIAL_CONFIG;
-    } catch {
-      return INITIAL_CONFIG;
-    }
-  });
+  const [config, setConfig] = useState<SystemConfig>(INITIAL_CONFIG);
 
   const purchaseOrdersRef = useRef<PurchaseOrder[]>([]);
   useEffect(() => { purchaseOrdersRef.current = purchaseOrders; }, [purchaseOrders]);
@@ -923,15 +872,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // in-flight edits (the classic read-modify-write clobber), and stops the
   // save effects from re-PUTting unchanged data in an endless echo loop.
   const lastPushedRef = useRef<Partial<Record<StorageKey, string>>>({});
+  const lastAppliedServerRef = useRef<Partial<Record<StorageKey, string>>>({});
   const pendingSharedWritesRef = useRef<Set<StorageKey>>(new Set());
 
   const persistState = (key: StorageKey, value: unknown) => {
     const serialized = JSON.stringify(value);
-    try {
-      localStorage.setItem(key, serialized);
-    } catch (e) {
-      console.error(`Failed to write to localStorage for key ${key}:`, e);
-    }
     // Broadcast immediately across all open tabs
     if (crossTabChannel) {
       try {
@@ -945,7 +890,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (lastPushedRef.current[key] === serialized) return;
     lastPushedRef.current[key] = serialized;
-    markPendingSharedSync(key, serialized);
+    lastAppliedServerRef.current[key] = serialized;
     pendingSharedWritesRef.current.add(key);
     void saveSharedState(key, value).finally(() => {
       pendingSharedWritesRef.current.delete(key);
@@ -1017,28 +962,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
-    const syncFromStorage = () => {
-      sharedStateKeys
-        .forEach(key => applyStoredState(key, localStorage.getItem(key)));
-    };
-
     const syncFromServer = async () => {
       if (syncRequestInFlight || document.visibilityState !== 'visible') return;
       syncRequestInFlight = true;
       try {
         const config = getStorageConfig();
         const endpoint = getSharedStateEndpoint(config);
-        const pendingSharedSync = readPendingSharedSync();
-        for (const [pendingKey, pendingSerialized] of Object.entries(pendingSharedSync)) {
-          if (!pendingSerialized || !sharedStateKeys.includes(pendingKey as StorageKey)) continue;
-          try {
-            await saveSharedState(pendingKey as StorageKey, JSON.parse(pendingSerialized));
-          } catch {
-            // Keep the durable pending record and protect local state below.
-          }
-        }
         const response = await fetch(endpoint, {
-          headers: { 'X-Organization-Id': config.organizationId }
+          headers: { 'X-Organization-Id': config.organizationId },
+          cache: 'no-store'
         });
         if (!response.ok) {
           setSharedStateReady(true);
@@ -1062,28 +994,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           // an edit before the next poll restores it.
           if (pendingSharedWritesRef.current.has(key as StorageKey)) return;
 
-          // Skip our own echo: the server is only reflecting what this tab pushed.
-          if (lastPushedRef.current[key as StorageKey] === serialized) return;
-          // No-op: server matches what is already on disk for this key.
-          if (serialized === localStorage.getItem(key)) {
-            lastPushedRef.current[key as StorageKey] = serialized;
-            return;
-          }
-
           if (key === 'cft_pos') {
-            // Once connected, the server snapshot is authoritative for every
-            // device. LocalStorage is device-local cache, not a second source of
-            // truth; merging it here caused two public devices to diverge.
             const rawSharedOrders = (Array.isArray(value) ? value : []) as PurchaseOrder[];
             serialized = JSON.stringify(stripRecentlyDeleted(rawSharedOrders));
-            if (lastPushedRef.current[key as StorageKey] === serialized) return;
           }
-          localStorage.setItem(key, serialized);
+
+          if (lastAppliedServerRef.current[key as StorageKey] === serialized) return;
+          lastAppliedServerRef.current[key as StorageKey] = serialized;
           applyStoredState(key, serialized);
         });
         setSharedStateReady(true);
       } catch {
-        // Local storage remains the offline fallback.
         setSharedStateReady(true);
         recordBackendStatus(false);
       } finally {
@@ -1091,16 +1012,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
-    const handleFocus = () => { syncFromStorage(); void syncFromServer(); };
-
-    const handleStorageChange = (event: StorageEvent) => {
-      if (event.key) applyStoredState(event.key, event.newValue);
-      else syncFromStorage();
-    };
+    const handleFocus = () => { void syncFromServer(); };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        syncFromStorage();
         void syncFromServer();
       }
     };
@@ -1115,56 +1030,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } else if (data.type === 'CFT_PO_DELETED' && data.poId) {
           rememberDeletedOrder(data.poId);
           setPurchaseOrders(prev => prev.filter(p => p.id !== data.poId));
-        } else if (data.type === 'CFT_REQUEST_LATEST') {
-          try {
-            crossTabChannel.postMessage({
-              type: 'CFT_REPLY_LATEST',
-              states: {
-                cft_pos: localStorage.getItem('cft_pos'),
-                cft_products: localStorage.getItem('cft_products'),
-                cft_templates: localStorage.getItem('cft_templates'),
-                cft_rectifications: localStorage.getItem('cft_rectifications'),
-                cft_audit: localStorage.getItem('cft_audit'),
-                cft_config: localStorage.getItem('cft_config')
-              }
-            });
-          } catch { }
-        } else if (data.type === 'CFT_REPLY_LATEST' && data.states) {
-          Object.entries(data.states).forEach(([k, s]) => {
-            if (typeof s === 'string' && s) {
-              applyStoredState(k, s);
-            }
-          });
         }
       };
       crossTabChannel.addEventListener('message', handleChannelMessage);
-      try {
-        crossTabChannel.postMessage({ type: 'CFT_REQUEST_LATEST' });
-      } catch { }
     }
 
-    // Seed the echo-guard with what is already persisted so restored state
-    // is not immediately re-PUT to the server as a "change".
-    sharedStateKeys.forEach(key => {
-      const current = localStorage.getItem(key);
-      if (current !== null) lastPushedRef.current[key] = current;
-    });
+    // Purge any stale browser-cached business data so MySQL is the single source of truth
+    try {
+      sharedStateKeys.forEach(key => localStorage.removeItem(key));
+      localStorage.removeItem(PENDING_SHARED_SYNC_STORAGE_KEY);
+    } catch { }
 
     const handleStorageSyncStatus = (event: Event) => {
       const ok = (event as CustomEvent<{ ok?: boolean }>)?.detail?.ok === true;
       recordBackendStatus(ok);
     };
 
-    window.addEventListener('storage', handleStorageChange);
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener(STORAGE_SYNC_EVENT, handleStorageSyncStatus);
-    syncFromStorage();
     void syncFromServer();
     const serverSyncTimer = window.setInterval(() => { void syncFromServer(); }, SYNC_INTERVAL_MS);
 
     return () => {
-      window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener(STORAGE_SYNC_EVENT, handleStorageSyncStatus);
@@ -2006,7 +1894,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // (sequence-gated inside the helper so out-of-order data is never
         // fabricated and later wiped by the sequence normalizer).
         const syncedLine = applyMaterialProgress({ ...l, materials: updatedMats });
-        const receiptMs = syncedLine.milestones.find(m => m.key === 'material_receipt' || m.key === 'raw_material');
+        const receiptMs = syncedLine.milestones.find(m => m.key === 'sub_supplier_po' || m.key === 'raw_material');
         let milestonesToCalc = syncedLine.milestones;
         if (receiptMs && receiptMs.actualEndDate && receiptMs.status === 'Completed') {
           const rIdx = syncedLine.milestones.findIndex(m => m.id === receiptMs.id);
@@ -3029,35 +2917,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const refreshData = () => {
-    try {
-      const savedPos = localStorage.getItem('cft_pos');
-      if (savedPos) {
-        const parsed: PurchaseOrder[] = JSON.parse(savedPos);
-        const clean = parsed.filter(po => !isLegacyMockPO(po));
-        localStorage.setItem('cft_pos', JSON.stringify(clean));
-        setPurchaseOrders(normalizeMilestoneFlows(clean, todayLocal()));
-      }
-
-      const savedProducts = localStorage.getItem('cft_products');
-      if (savedProducts) setProducts(JSON.parse(savedProducts));
-
-      const savedTemplates = localStorage.getItem('cft_templates');
-      if (savedTemplates) setTemplates(JSON.parse(savedTemplates));
-
-      const savedRect = localStorage.getItem('cft_rectifications');
-      if (savedRect) setRectifications(JSON.parse(savedRect));
-
-      const savedAudit = localStorage.getItem('cft_audit');
-      if (savedAudit) {
-        const parsed: AuditLogEntry[] = JSON.parse(savedAudit);
-        setAuditLog(parsed.filter(a => !a.id.startsWith('audit-')));
-      }
-
-      const savedConfig = localStorage.getItem('cft_config');
-      if (savedConfig) setConfig(JSON.parse(savedConfig));
-    } catch (err) {
-      console.error('Failed to refresh data from local storage:', err);
-    }
+    const storageCfg = getStorageConfig();
+    const endpoint = getSharedStateEndpoint(storageCfg);
+    void fetch(endpoint, {
+      headers: { 'X-Organization-Id': storageCfg.organizationId },
+      cache: 'no-store'
+    })
+      .then(res => (res.ok ? res.json() : null))
+      .then((sharedState: Record<string, unknown> | null) => {
+        if (!sharedState) return;
+        if (Array.isArray(sharedState.cft_pos)) {
+          const clean = (sharedState.cft_pos as PurchaseOrder[]).filter(po => !isLegacyMockPO(po));
+          setPurchaseOrders(normalizeMilestoneFlows(stripRecentlyDeleted(clean), todayLocal()));
+        }
+        if (Array.isArray(sharedState.cft_products)) setProducts(sharedState.cft_products as ProductMasterItem[]);
+        if (Array.isArray(sharedState.cft_templates)) setTemplates(sharedState.cft_templates as CategoryTemplate[]);
+        if (Array.isArray(sharedState.cft_rectifications)) setRectifications(sharedState.cft_rectifications as RectificationAction[]);
+        if (Array.isArray(sharedState.cft_audit)) setAuditLog(sharedState.cft_audit as AuditLogEntry[]);
+        if (sharedState.cft_config && typeof sharedState.cft_config === 'object') setConfig(sharedState.cft_config as SystemConfig);
+      })
+      .catch(err => {
+        console.error('Failed to refresh data from MySQL backend:', err);
+      });
   };
 
   const createProduct = (newPrd: Partial<ProductMasterItem>): { success: boolean; id?: string } => {
@@ -3100,6 +2981,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const updated = products.filter(p => p.id !== productId);
     setProducts(updated);
     persistState('cft_products', updated);
+    deleteProductOnServer(productId);
     addAudit('Operator', activeRole, 'PRODUCT-MASTER', 'DELETE_PRODUCT', existing.productCode, `Deleted product catalog item: ${existing.productName} (${existing.productCode})`);
     return { success: true };
   };

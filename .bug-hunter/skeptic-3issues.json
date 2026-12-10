@@ -1,0 +1,23 @@
+{
+  "pass": "skeptic",
+  "reviews": [
+    {
+      "id": "BH-001",
+      "verdict": "confirmed",
+      "challenge": "Could AppContext.tsx or MilestoneModuleView.tsx also be treating material_receipt as sub_supplier_po?",
+      "resolution": "Verified via git grep: AppContext.tsx:1233 and MilestoneModuleView.tsx:540,1346,1390 already use sub_supplier_po. Only calculationEngine.ts:782 and DelayAnalysisFlow.tsx:84 still check material_receipt."
+    },
+    {
+      "id": "BH-002",
+      "verdict": "confirmed",
+      "challenge": "Is actualDeliveryDate populated on POs before closure?",
+      "resolution": "Yes, when final stage shipment completes or actualDeliveryDate is recorded, po.actualDeliveryDate or lastMilestone?.actualEndDate holds the actual date, while BaselinePlanningModule.tsx:205 only reads revisedDeliveryDate || committedDeliveryDate."
+    },
+    {
+      "id": "BH-003",
+      "verdict": "confirmed",
+      "challenge": "Will showing 'X days faster' mutate committed baseline dates or durations?",
+      "resolution": "No, if computed purely as read-only display from actualEndDate vs committedBaselineEndDate (or actualDeliveryDate vs committedDeliveryDate) without modifying committedBaselineStartDate, committedBaselineEndDate, or committedDurationDays."
+    }
+  ]
+}
