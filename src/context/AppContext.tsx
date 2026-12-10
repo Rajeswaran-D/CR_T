@@ -2127,7 +2127,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
 
         // Calculate baseline schedule starting from BOM Release as per last date (complete) of CORB,
-        // and calculated with contractual delivery date (or custom durations without scaling if autoFit is false)
+        // taking minimum stage insights from Governance & Thresholds templates when available.
+        const matchingTmpl = templates.find(t => t.categoryName === line.category && t.designType === line.designType)
+          || templates.find(t => t.designType === line.designType)
+          || templates[0];
+        const templateDurations: Record<string, number> = {};
+        matchingTmpl?.milestoneDurations?.forEach(md => {
+          if (md.durationDays > 0) templateDurations[md.milestoneKey] = md.durationDays;
+        });
+
         const { milestones: updatedMsListRaw } = calculateMilestonesFromBOM({
           milestones: line.milestones,
           poDate: targetPO.poDate || todayStr,
@@ -2135,6 +2143,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           deliveryDate: targetPO.committedDeliveryDate,
           materials: line.materials,
           customDurations: Object.keys(customDurationsMap).length > 0 ? customDurationsMap : undefined,
+          templateDurations,
           autoFit
         });
 

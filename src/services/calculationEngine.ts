@@ -450,12 +450,13 @@ export function calculateMilestonesFromBOM(params: {
   deliveryDate?: string;
   materials?: MaterialItem[];
   customDurations?: Record<string, number>;
+  templateDurations?: Record<string, number>;
   autoFit?: boolean;
 }): {
   milestones: Milestone[];
   calculatedDeliveryDate: string;
 } {
-  const { milestones, poDate, corbEndDate, deliveryDate, materials, customDurations, autoFit } = params;
+  const { milestones, poDate, corbEndDate, deliveryDate, materials, customDurations, templateDurations, autoFit } = params;
   const rawMaterialLeadTime = (materials && materials.length > 0)
     ? Math.max(...materials.map(m => m.leadTimeDays))
     : 14;
@@ -511,17 +512,28 @@ export function calculateMilestonesFromBOM(params: {
   // Stage 4: BOM Release (starts following CORB & Baseline review)
   const bomStart = addDays(s3End, 1);
 
-  const rawDurations = BOM_STAGE_KEYS.map(key => {
+  const getGovMinDuration = (key: string) => {
+    const tplDur = templateDurations && typeof templateDurations[key] === 'number' && templateDurations[key] > 0
+      ? templateDurations[key]
+      : (defaultBOMDurations[key] || 2);
+    if ((key === 'sub_supplier_po' || key === 'raw_material') && rawMaterialLeadTime > 0) {
+      return Math.max(tplDur, rawMaterialLeadTime);
+    }
+    return tplDur;
+  };
+
+  const govMinDurations = BOM_STAGE_KEYS.map(getGovMinDuration);
+  const totalGovMinDays = govMinDurations.reduce((a, b) => a + b, 0);
+
+  const rawDurations = BOM_STAGE_KEYS.map((key, idx) => {
     if (customDurations && typeof customDurations[key] === 'number') {
       return Math.max(1, customDurations[key]);
     }
     const existingMs = milestones.find(m => m.key === key);
     if (existingMs && existingMs.committedDurationDays > 0) {
-      return (key === 'sub_supplier_po' || key === 'raw_material') && rawMaterialLeadTime > 0
-        ? Math.max(existingMs.committedDurationDays, rawMaterialLeadTime)
-        : existingMs.committedDurationDays;
+      return Math.max(existingMs.committedDurationDays, govMinDurations[idx]);
     }
-    return defaultBOMDurations[key] || 2;
+    return govMinDurations[idx];
   });
 
   const totalRawDays = rawDurations.reduce((a, b) => a + b, 0);
@@ -529,7 +541,27 @@ export function calculateMilestonesFromBOM(params: {
   let scaledDurations = [...rawDurations];
   if (autoFit !== false && deliveryDate && isValidDateString(deliveryDate) && deliveryDate > bomStart) {
     const totalTargetDays = getDaysDifference(bomStart, deliveryDate) + 1;
-    if (totalTargetDays >= BOM_STAGE_KEYS.length) {
+    if (totalTargetDays >= totalGovMinDays) {
+      // Governance minimum days met for every stage; distribute remaining buffer proportionally
+      const extraDays = totalTargetDays - totalGovMinDays;
+      const matIdx = BOM_STAGE_KEYS.indexOf('sub_supplier_po');
+      const flexibleWeightSum = govMinDurations.reduce((sum, d, idx) => idx === matIdx ? sum : sum + d, 0);
+      let allocatedExtra = 0;
+      let flexSeen = 0;
+      const flexCount = matIdx >= 0 ? BOM_STAGE_KEYS.length - 1 : BOM_STAGE_KEYS.length;
+
+      scaledDurations = govMinDurations.map((minD, idx) => {
+        if (idx === matIdx) return minD;
+        flexSeen++;
+        if (flexSeen === flexCount) {
+          return minD + Math.max(0, extraDays - allocatedExtra);
+        }
+        const add = extraDays > 0 ? Math.round((minD / (flexibleWeightSum || 1)) * extraDays) : 0;
+        const clampedAdd = Math.min(add, Math.max(0, extraDays - allocatedExtra));
+        allocatedExtra += clampedAdd;
+        return minD + clampedAdd;
+      });
+    } else if (totalTargetDays >= BOM_STAGE_KEYS.length) {
       const matIdx = BOM_STAGE_KEYS.indexOf('sub_supplier_po');
       const protectedMatDuration = (matIdx >= 0 && rawMaterialLeadTime > 0)
         ? rawMaterialLeadTime

@@ -23,7 +23,29 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
   po,
   onNavigateModule
 }) => {
-  const { addBaselineRevision, activeRole } = useApp();
+  const { addBaselineRevision, activeRole, templates, config } = useApp();
+
+  const getLineTemplateDurations = (line?: typeof line1) => {
+    const matching = templates.find(t => t.categoryName === line?.category && t.designType === line?.designType)
+      || templates.find(t => t.designType === line?.designType)
+      || templates[0];
+    const map: Record<string, number> = {};
+    matching?.milestoneDurations?.forEach(md => {
+      if (md.durationDays > 0) map[md.milestoneKey] = md.durationDays;
+    });
+    return { map, templateName: matching ? `${matching.categoryName} (${matching.designType})` : 'Default Governance' };
+  };
+
+  const getOrderTemplateDurations = () => {
+    const combined: Record<string, number> = {};
+    po.productLines.forEach(line => {
+      const { map } = getLineTemplateDurations(line);
+      Object.entries(map).forEach(([k, v]) => {
+        combined[k] = Math.max(combined[k] || 0, v);
+      });
+    });
+    return combined;
+  };
 
   const today = todayLocal();
 
@@ -67,7 +89,8 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
       poDate: po.poDate || todayLocal(),
       corbEndDate,
       deliveryDate: po.committedDeliveryDate,
-      materials: po.productLines.flatMap(l => l.materials || [])
+      materials: po.productLines.flatMap(l => l.materials || []),
+      templateDurations: getOrderTemplateDurations()
     });
 
     const initialMap: { [key: string]: number } = {};
@@ -87,7 +110,8 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
         poDate: po.poDate || todayLocal(),
         corbEndDate: lineCorbEnd,
         deliveryDate: po.committedDeliveryDate,
-        materials: line.materials
+        materials: line.materials,
+        templateDurations: getLineTemplateDurations(line).map
       });
       lineCalculatedMs.forEach(ms => {
         if (ms.key !== 'po_from_customer' && ms.key !== 'corb_release') {
@@ -183,6 +207,10 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
   const activeCorbMs = activeLine?.milestones.find(m => m.key === 'corb_release');
   const activeCorbEnd = activeCorbMs?.actualEndDate || activeCorbMs?.committedBaselineEndDate || corbEndDate;
 
+  const activeTemplateInfo = activeLine
+    ? getLineTemplateDurations(activeLine)
+    : { map: getOrderTemplateDurations(), templateName: po.productLines.length > 1 ? 'Combined Multi-Product Governance' : getLineTemplateDurations(line1).templateName };
+
   // Calculate active schedule (either synchronized across all lines, or for the selected product line)
   const { milestones: masterScheduleRaw, calculatedDeliveryDate: masterCalculatedDeliveryDate } = calculateMilestonesFromBOM({
     milestones: activeOriginalMilestones,
@@ -191,6 +219,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
     deliveryDate: po.committedDeliveryDate,
     materials: activeMaterials,
     customDurations: activeDurations,
+    templateDurations: activeTemplateInfo.map,
     autoFit: !isManualMode
   });
 
@@ -222,6 +251,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
       deliveryDate: po.committedDeliveryDate,
       materials: pLine.materials,
       customDurations: lineDurations,
+      templateDurations: getLineTemplateDurations(pLine).map,
       autoFit: !isManualMode
     });
     return (!latest || (lineEnd && lineEnd > latest)) ? (lineEnd || latest) : latest;
@@ -337,6 +367,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
       corbEndDate: selectedScope === 'all' ? (baselineStartDate || corbEndDate) : (baselineStartDate || activeCorbEnd),
       deliveryDate: po.committedDeliveryDate,
       materials: activeMaterials,
+      templateDurations: activeTemplateInfo.map,
       autoFit: true
     });
 
@@ -612,6 +643,56 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
             </div>
           </div>
 
+          {/* Governance & Thresholds Insight Bar */}
+          {(() => {
+            const belowMinStages = masterSchedule.filter(ms => {
+              const govMin = activeTemplateInfo.map[ms.key] || 0;
+              const cur = activeDurations[ms.key] !== undefined ? activeDurations[ms.key] : ms.committedDurationDays;
+              return govMin > 0 && cur < govMin;
+            });
+            const govTotalMin = masterSchedule.reduce((acc, ms) => acc + (activeTemplateInfo.map[ms.key] || ms.committedDurationDays), 0);
+
+            return (
+              <div className={`px-4 py-2.5 rounded-xl border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                belowMinStages.length > 0
+                  ? 'bg-amber-50/80 border-amber-300 text-amber-950'
+                  : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+              }`}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-bold">Governance Insights:</span>
+                  <span className="font-mono">{activeTemplateInfo.templateName}</span>
+                  <span className="px-1.5 py-0.2 rounded bg-white border border-slate-200 font-mono text-[10px] font-bold">
+                    Min Cycle: {govTotalMin}d
+                  </span>
+                  <span className="px-1.5 py-0.2 rounded bg-white border border-slate-200 font-mono text-[10px]">
+                    SLA Thresholds: At Risk &gt;{config.atRiskThresholdDays}d • Delayed &gt;{config.delayedThresholdDays}d
+                  </span>
+                  {belowMinStages.length === 0 ? (
+                    <span className="font-bold text-emerald-800">All stages meet Governance minimums</span>
+                  ) : (
+                    <span className="font-bold text-amber-800">
+                      {belowMinStages.length} stage(s) below Governance minimum
+                    </span>
+                  )}
+                </div>
+                {belowMinStages.length > 0 && !flowAlreadyStarted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      belowMinStages.forEach(ms => {
+                        const govMin = activeTemplateInfo.map[ms.key];
+                        if (govMin > 0) handleMasterDurationChange(ms.key, govMin);
+                      });
+                    }}
+                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[10px] font-bold cursor-pointer shrink-0"
+                  >
+                    Meet Governance Minimums
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
           {/* MASTER BASELINE VIEW (CLEAN & NON-CLUMSY) */}
           <div className="space-y-4">
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
@@ -685,6 +766,17 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
                           <td className="py-2.5 px-4 font-semibold text-slate-800">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span>{ms.name}</span>
+                              {(() => {
+                                const govMin = activeTemplateInfo.map[ms.key] || 0;
+                                if (govMin > 0 && currentDur < govMin) {
+                                  return (
+                                    <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200" title={`Governance template minimum is ${govMin} days`}>
+                                      Below Min ({govMin}d)
+                                    </span>
+                                  );
+                                }
+                                return null;
+                              })()}
                               {!isInitialApproval && originalMs && typeof originalMs.varianceDays === 'number' && originalMs.varianceDays > 0 && (
                                 <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-rose-50 text-rose-700 border border-rose-200">
                                   +{originalMs.varianceDays}d Delay
