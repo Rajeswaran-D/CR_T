@@ -35,6 +35,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
   const [baselineStartDate, setBaselineStartDate] = useState<string>(today);
   const [durationChanges, setDurationChanges] = useState<{ [key: string]: number }>({});
   const [masterDurations, setMasterDurations] = useState<{ [key: string]: number }>({});
+  const [selectedScope, setSelectedScope] = useState<'all' | string>('all');
   const [customFlows, setCustomFlows] = useState<Record<string, FlowMilestone[]>>({});
   const [error, setError] = useState<string | null>(null);
 
@@ -54,6 +55,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
     setReason('');
     setFlowMode('recommended');
     setPlanningMode('auto_fit');
+    setSelectedScope('all');
     setOverrunAcknowledged(false);
     setOverrunNote('');
     setBaselineStartDate(initialStart);
@@ -78,7 +80,16 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
     });
 
     po.productLines.forEach(line => {
-      calculatedMs.forEach(ms => {
+      const lineCorbMs = line.milestones.find(m => m.key === 'corb_release');
+      const lineCorbEnd = lineCorbMs?.actualEndDate || lineCorbMs?.committedBaselineEndDate || corbEndDate;
+      const { milestones: lineCalculatedMs } = calculateMilestonesFromBOM({
+        milestones: line.milestones || [],
+        poDate: po.poDate || todayLocal(),
+        corbEndDate: lineCorbEnd,
+        deliveryDate: po.committedDeliveryDate,
+        materials: line.materials
+      });
+      lineCalculatedMs.forEach(ms => {
         if (ms.key !== 'po_from_customer' && ms.key !== 'corb_release') {
           initialMap[`${line.id}_${ms.key}`] = ms.committedDurationDays;
         }
@@ -114,42 +125,72 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
     if (planningMode === 'auto_fit') {
       setPlanningMode('manual');
     }
-    setMasterDurations(prev => ({
-      ...prev,
-      [milestoneKey]: clampedVal
-    }));
 
-    // Cascade to all product lines in the PO
-    setDurationChanges(prev => {
-      const next = { ...prev };
-      po.productLines.forEach(line => {
-        next[`${line.id}_${milestoneKey}`] = clampedVal;
-      });
-      return next;
-    });
+    if (selectedScope === 'all') {
+      setMasterDurations(prev => ({
+        ...prev,
+        [milestoneKey]: clampedVal
+      }));
 
-    // Also update customFlows if in custom flow
-    setCustomFlows(prev => {
-      const next: Record<string, FlowMilestone[]> = {};
-      Object.keys(prev).forEach(lineId => {
-        next[lineId] = prev[lineId].map(ms => ms.key === milestoneKey ? { ...ms, durationDays: clampedVal } : ms);
+      // Cascade to all product lines in the PO
+      setDurationChanges(prev => {
+        const next = { ...prev };
+        po.productLines.forEach(line => {
+          next[`${line.id}_${milestoneKey}`] = clampedVal;
+        });
+        return next;
       });
-      return next;
-    });
+
+      // Also update customFlows if in custom flow
+      setCustomFlows(prev => {
+        const next: Record<string, FlowMilestone[]> = {};
+        Object.keys(prev).forEach(lineId => {
+          next[lineId] = prev[lineId].map(ms => ms.key === milestoneKey ? { ...ms, durationDays: clampedVal } : ms);
+        });
+        return next;
+      });
+    } else {
+      // Edit only the selected product line independently
+      setDurationChanges(prev => ({
+        ...prev,
+        [`${selectedScope}_${milestoneKey}`]: clampedVal
+      }));
+      setCustomFlows(prev => ({
+        ...prev,
+        [selectedScope]: (prev[selectedScope] || []).map(ms => ms.key === milestoneKey ? { ...ms, durationDays: clampedVal } : ms)
+      }));
+    }
   };
 
   const nextRevNum = (po.revisions || []).length;
 
   const isManualMode = planningMode === 'manual';
+  const activeLine = selectedScope === 'all' ? null : (po.productLines.find(l => l.id === selectedScope) || line1);
+  const activeOriginalMilestones = activeLine ? activeLine.milestones : masterMilestones;
+  const activeLineDurations: { [key: string]: number } = {};
+  if (activeLine) {
+    activeLine.milestones.forEach(ms => {
+      if (ms.key !== 'po_from_customer' && ms.key !== 'corb_release') {
+        const val = durationChanges[`${activeLine.id}_${ms.key}`];
+        activeLineDurations[ms.key] = val !== undefined ? val : ms.committedDurationDays;
+      }
+    });
+  }
+  const activeDurations = activeLine ? activeLineDurations : masterDurations;
+  const activeMaterials = activeLine
+    ? activeLine.materials
+    : po.productLines.flatMap(l => l.materials || []);
+  const activeCorbMs = activeLine?.milestones.find(m => m.key === 'corb_release');
+  const activeCorbEnd = activeCorbMs?.actualEndDate || activeCorbMs?.committedBaselineEndDate || corbEndDate;
 
-  // Calculate master schedule from BOM release as per last date (complete) of CORB and delivery date
+  // Calculate active schedule (either synchronized across all lines, or for the selected product line)
   const { milestones: masterScheduleRaw, calculatedDeliveryDate: masterCalculatedDeliveryDate } = calculateMilestonesFromBOM({
-    milestones: line1?.milestones || [],
+    milestones: activeOriginalMilestones,
     poDate: po.poDate || today,
-    corbEndDate: baselineStartDate || corbEndDate,
+    corbEndDate: selectedScope === 'all' ? (baselineStartDate || corbEndDate) : (baselineStartDate || activeCorbEnd),
     deliveryDate: po.committedDeliveryDate,
-    materials: po.productLines.flatMap(l => l.materials || []),
-    customDurations: masterDurations,
+    materials: activeMaterials,
+    customDurations: activeDurations,
     autoFit: !isManualMode
   });
 
@@ -158,7 +199,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
     .map((ms, index) => ({
       ...ms,
       index,
-      durationDays: masterDurations[ms.key] !== undefined ? masterDurations[ms.key] : ms.committedDurationDays,
+      durationDays: activeDurations[ms.key] !== undefined ? activeDurations[ms.key] : ms.committedDurationDays,
       startDate: ms.committedBaselineStartDate,
       endDate: ms.committedBaselineEndDate
     }));
@@ -268,11 +309,11 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
     setOverrunNote('');
 
     const { milestones: fitted } = calculateMilestonesFromBOM({
-      milestones: line1?.milestones || [],
+      milestones: activeOriginalMilestones,
       poDate: po.poDate || today,
-      corbEndDate: baselineStartDate || corbEndDate,
+      corbEndDate: selectedScope === 'all' ? (baselineStartDate || corbEndDate) : (baselineStartDate || activeCorbEnd),
       deliveryDate: po.committedDeliveryDate,
-      materials: po.productLines.flatMap(l => l.materials || []),
+      materials: activeMaterials,
       autoFit: true
     });
 
@@ -282,19 +323,31 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
         nextMaster[ms.key] = ms.committedDurationDays;
       }
     });
-    setMasterDurations(nextMaster);
 
-    setDurationChanges(prev => {
-      const next = { ...prev };
-      po.productLines.forEach(line => {
+    if (selectedScope === 'all') {
+      setMasterDurations(nextMaster);
+      setDurationChanges(prev => {
+        const next = { ...prev };
+        po.productLines.forEach(line => {
+          fitted.forEach(ms => {
+            if (ms.key !== 'po_from_customer' && ms.key !== 'corb_release') {
+              next[`${line.id}_${ms.key}`] = ms.committedDurationDays;
+            }
+          });
+        });
+        return next;
+      });
+    } else if (activeLine) {
+      setDurationChanges(prev => {
+        const next = { ...prev };
         fitted.forEach(ms => {
           if (ms.key !== 'po_from_customer' && ms.key !== 'corb_release') {
-            next[`${line.id}_${ms.key}`] = ms.committedDurationDays;
+            next[`${activeLine.id}_${ms.key}`] = ms.committedDurationDays;
           }
         });
+        return next;
       });
-      return next;
-    });
+    }
   };
 
   // Extract all historical delay records across all products in the PO for reference
@@ -374,18 +427,60 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
             </div>
           )}
 
-          {/* Unified Scope Info Banner */}
-          <div className="bg-cyan-50/70 border border-cyan-200 p-3.5 rounded-xl flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <Sparkles className="w-4 h-4 text-cyan-700 shrink-0" />
-              <div>
-                <div className="font-bold text-cyan-950 text-xs">Single Order Master Baseline</div>
-                <div className="text-[11px] text-cyan-800">One synchronized 14-stage schedule automatically controls all {po.productLines.length} product lines in this order.</div>
+          {/* Unified Scope Info Banner & Multi-Product Switcher */}
+          <div className="bg-cyan-50/70 border border-cyan-200 p-3.5 rounded-xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <Sparkles className="w-4 h-4 text-cyan-700 shrink-0" />
+                <div>
+                  <div className="font-bold text-cyan-950 text-xs">
+                    {selectedScope === 'all'
+                      ? 'Single Order Master Baseline'
+                      : `Product Line Baseline: ${activeLine?.lineNumber} — ${activeLine?.productName}`}
+                  </div>
+                  <div className="text-[11px] text-cyan-800">
+                    {selectedScope === 'all'
+                      ? `One synchronized 14-stage schedule automatically controls all ${po.productLines.length} product lines in this order.`
+                      : `Editing ${activeLine?.lineNumber} (${activeLine?.designType}, Qty: ${activeLine?.qty}) independently without overwriting other product lines.`}
+                  </div>
+                </div>
               </div>
+              <span className="text-[10px] font-mono font-bold px-2.5 py-1 bg-white text-cyan-900 border border-cyan-300 rounded-lg shadow-2xs">
+                {selectedScope === 'all' ? `All ${po.productLines.length} Products Linked` : `Editing ${activeLine?.lineNumber}`}
+              </span>
             </div>
-            <span className="text-[10px] font-mono font-bold px-2.5 py-1 bg-white text-cyan-900 border border-cyan-300 rounded-lg shadow-2xs">
-              All {po.productLines.length} Products Linked
-            </span>
+
+            {po.productLines.length > 1 && (
+              <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-cyan-200/80">
+                <span className="text-[10px] font-bold uppercase text-cyan-900 mr-1">Switch Product Scope:</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedScope('all')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border ${
+                    selectedScope === 'all'
+                      ? 'bg-cyan-800 text-white border-cyan-900 shadow-2xs'
+                      : 'bg-white text-cyan-900 border-cyan-200 hover:bg-cyan-100/70'
+                  }`}
+                >
+                  All Products (Synced)
+                </button>
+                {po.productLines.map((line) => (
+                  <button
+                    key={line.id}
+                    type="button"
+                    onClick={() => setSelectedScope(line.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border flex items-center gap-1.5 ${
+                      selectedScope === line.id
+                        ? 'bg-emerald-700 text-white border-emerald-800 shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Package className="w-3 h-3" />
+                    <span>{line.lineNumber}: {line.productName}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* PO Parameters */}
@@ -554,8 +649,8 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-800">
                     {masterSchedule.map((ms) => {
-                      const originalMs = masterMilestones.find(item => item.key === ms.key);
-                      const currentDur = masterDurations[ms.key] !== undefined ? masterDurations[ms.key] : ms.committedDurationDays;
+                      const originalMs = activeOriginalMilestones.find(item => item.key === ms.key);
+                      const currentDur = activeDurations[ms.key] !== undefined ? activeDurations[ms.key] : ms.committedDurationDays;
                       const initialDur = isInitialApproval ? ms.committedDurationDays : (originalMs?.committedDurationDays ?? ms.committedDurationDays);
                       const diff = currentDur - initialDur;
 
