@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ShieldCheck, Server, Check, X, RefreshCw, Database } from 'lucide-react';
+import { ShieldCheck, Server, Check, X, RefreshCw } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { getStorageConfig, setCustomBackendUrl } from '../../services/storageContract';
 

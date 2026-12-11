@@ -874,7 +874,7 @@ export const PODetailDrawer: React.FC<PODetailDrawerProps> = ({
                               {/* Display explicit delay reason on the milestone where delay was entered/occurred */}
                               {isNewDelayFormedAtThisStage && stageDelayReason && (
                                 <div className="text-[11px] text-rose-700 bg-rose-50 p-2 rounded-lg mt-1.5 border border-rose-100 flex items-center gap-1.5 font-medium">
-                                  <span className="font-bold">Reason {delayedLineWithReason && po.productLines.length > 1 ? `(#${delayedLineWithReason.pIdx + 1}):` : ':'}</span> {stageDelayReason}
+                                  <span className="font-bold">Reason {po.productLines.length > 1 && selectedLine ? `(${selectedLine.lineNumber || `#${po.productLines.findIndex(l => l.id === selectedLine.id) + 1}`}):` : ':'}</span> {stageDelayReason}
                                 </div>
                               )}
                             </div>

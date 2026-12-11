@@ -209,14 +209,6 @@ const readPendingSharedSync = (): PendingSharedSync => {
   }
 };
 
-const markPendingSharedSync = (key: StorageKey, serialized: string) => {
-  try {
-    const pending = readPendingSharedSync();
-    pending[key] = serialized;
-    localStorage.setItem(PENDING_SHARED_SYNC_STORAGE_KEY, JSON.stringify(pending));
-  } catch { }
-};
-
 const clearPendingSharedSync = (key: StorageKey, serialized: string) => {
   try {
     const pending = readPendingSharedSync();
@@ -847,7 +839,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => { purchaseOrdersRef.current = purchaseOrders; }, [purchaseOrders]);
   const [isOffline, setIsOffline] = useState<boolean>(!navigator.onLine);
   const [showBlueprintModal, setShowBlueprintModal] = useState<boolean>(false);
-  const [sharedStateReady, setSharedStateReady] = useState(false);
+  const [, setSharedStateReady] = useState(false);
   const [backendStatus, setBackendStatus] = useState<'connected' | 'offline' | 'mysql'>('connected');
   const backendFailureCountRef = useRef(0);
   const backendSuccessCountRef = useRef(0);
@@ -2235,7 +2227,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...m,
               varianceDays: 0,
               delayReason: (m.key === 'pm_baseline' || m.key === 'baseline_review') ? reason : undefined,
-              delayCategory: (m.key === 'pm_baseline' || m.key === 'baseline_review') ? 'Baseline Planning' : undefined,
+              delayCategory: (m.key === 'pm_baseline' || m.key === 'baseline_review') ? ('Baseline Planning' as DelayCategory) : undefined,
               delayOwner: undefined
             }))
           };
