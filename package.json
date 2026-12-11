@@ -9,7 +9,6 @@
     "build": "tsc -b && vite build",
     "server": "python start_backend.py",
     "server:python": "python start_backend.py",
-    "server:node": "tsx server/server.ts",
     "start": "python start_backend.py",
     "db:check": "python scripts/check_local_db.py",
     "db:data": "python scripts/inspect_db_data.py",
