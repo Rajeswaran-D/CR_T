@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
 import type {
   Role,
   PurchaseOrder,
@@ -910,7 +910,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Keep every open tab synchronized with the shared local-storage state.
   useEffect(() => {
-    const SYNC_INTERVAL_MS = 2_000;
+    const SYNC_INTERVAL_MS = 5_000;
     let syncRequestInFlight = false;
 
     const applyStoredState = (key: string, value: string | null) => {
@@ -933,9 +933,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setPurchaseOrders(normalized);
             break;
           }
-          case 'cft_products':
-            setProducts(JSON.parse(value));
+          case 'cft_products': {
+            const parsed = JSON.parse(value);
+            if (Array.isArray(parsed)) setProducts(parsed);
             break;
+          }
           case 'cft_templates': {
             const parsed = JSON.parse(value);
             if (Array.isArray(parsed) && parsed.length === 2 && parsed.some((t: any) => t.designType === 'Existing Design') && parsed.some((t: any) => t.designType === 'New Design')) {
@@ -945,15 +947,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
             break;
           }
-          case 'cft_rectifications':
-            setRectifications(JSON.parse(value));
+          case 'cft_rectifications': {
+            const parsed = JSON.parse(value);
+            if (Array.isArray(parsed)) setRectifications(parsed);
             break;
-          case 'cft_audit':
-            setAuditLog(JSON.parse(value));
+          }
+          case 'cft_audit': {
+            const parsed = JSON.parse(value);
+            if (Array.isArray(parsed)) setAuditLog(parsed);
             break;
-          case 'cft_config':
-            setConfig(JSON.parse(value));
+          }
+          case 'cft_config': {
+            const parsed = JSON.parse(value);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) setConfig(parsed);
             break;
+          }
           default:
             break;
         }
@@ -3120,52 +3128,70 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { success: true };
   };
 
-  const pendingCancellationCount = purchaseOrders.filter(p => p.cancellationRequest?.status === 'Pending').length;
+  const pendingCancellationCount = useMemo(
+    () => purchaseOrders.filter(p => p.cancellationRequest?.status === 'Pending').length,
+    [purchaseOrders]
+  );
 
   const canDo = (_action: keyof typeof ROLE_PERMISSIONS[Role]): boolean => true;
 
+  const contextValue = useMemo(() => ({
+    activeRole,
+    setActiveRole,
+    purchaseOrders,
+    products,
+    templates,
+    rectifications,
+    auditLog,
+    config,
+    isOffline,
+    setIsOffline,
+    createProduct,
+    updateProduct,
+    deleteProduct,
+    acceptMilestone,
+    updateMilestoneEvent,
+    batchUpdateMilestoneEvents,
+    updateOrderStatus,
+    updateMaterialItem,
+    addBaselineRevision,
+    approveRectification,
+    createPurchaseOrder,
+    importPurchaseOrders,
+    closePurchaseOrder,
+    requestPOCancellation,
+    approvePOCancellation,
+    rejectPOCancellation,
+    deletePurchaseOrder,
+    pendingCancellationCount,
+    updateTemplates,
+    updateConfig,
+    resetToDefaultData,
+    refreshData,
+    showBlueprintModal,
+    setShowBlueprintModal,
+    addSubdivision,
+    updateSubdivision,
+    deleteSubdivision,
+    canDo,
+    backendStatus
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [
+    activeRole,
+    purchaseOrders,
+    products,
+    templates,
+    rectifications,
+    auditLog,
+    config,
+    isOffline,
+    pendingCancellationCount,
+    showBlueprintModal,
+    backendStatus
+  ]);
+
   return (
-    <AppContext.Provider value={{
-      activeRole,
-      setActiveRole,
-      purchaseOrders,
-      products,
-      templates,
-      rectifications,
-      auditLog,
-      config,
-      isOffline,
-      setIsOffline,
-      createProduct,
-      updateProduct,
-      deleteProduct,
-      acceptMilestone,
-      updateMilestoneEvent,
-      batchUpdateMilestoneEvents,
-      updateOrderStatus,
-      updateMaterialItem,
-      addBaselineRevision,
-      approveRectification,
-      createPurchaseOrder,
-      importPurchaseOrders,
-      closePurchaseOrder,
-      requestPOCancellation,
-      approvePOCancellation,
-      rejectPOCancellation,
-      deletePurchaseOrder,
-      pendingCancellationCount,
-      updateTemplates,
-      updateConfig,
-      resetToDefaultData,
-      refreshData,
-      showBlueprintModal,
-      setShowBlueprintModal,
-      addSubdivision,
-      updateSubdivision,
-      deleteSubdivision,
-      canDo,
-      backendStatus
-    }}>
+    <AppContext.Provider value={contextValue}>
       {children}
     </AppContext.Provider>
   );

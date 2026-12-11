@@ -1,21 +1,21 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, Suspense, lazy } from "react";
 import { AppProvider, useApp } from "./context/AppContext";
 import { Header } from "./components/layout/Header";
 import { Sidebar } from "./components/layout/Sidebar";
 import type { ModuleType } from "./components/layout/Sidebar";
-import { SystemBlueprintModal } from "./components/layout/SystemBlueprintModal";
-import { SystemTestRunner } from "./components/common/SystemTestRunner";
 import { ManualInputModal } from "./components/modals/ManualInputModal";
 import { PODetailDrawer } from "./components/modals/PODetailDrawer";
 import { CancelOrderModal } from "./components/modals/CancelOrderModal";
-
-import { DashboardModule } from "./components/modules/DashboardModule";
-import { OrderIntakeModule } from "./components/modules/OrderIntakeModule";
-import { ProductCatalogModule } from "./components/modules/ProductCatalogModule";
-import { MilestoneModuleView } from "./components/modules/MilestoneModuleView";
-import { BaselinePlanningModule } from "./components/modules/BaselinePlanningModule";
-import { AdministrationModule } from "./components/modules/AdministrationModule";
 import { getPOManufacturingStatus } from "./utils/statusUtils";
+
+const SystemBlueprintModal = lazy(() => import("./components/layout/SystemBlueprintModal").then(m => ({ default: m.SystemBlueprintModal })));
+const SystemTestRunner = lazy(() => import("./components/common/SystemTestRunner").then(m => ({ default: m.SystemTestRunner })));
+const DashboardModule = lazy(() => import("./components/modules/DashboardModule").then(m => ({ default: m.DashboardModule })));
+const OrderIntakeModule = lazy(() => import("./components/modules/OrderIntakeModule").then(m => ({ default: m.OrderIntakeModule })));
+const ProductCatalogModule = lazy(() => import("./components/modules/ProductCatalogModule").then(m => ({ default: m.ProductCatalogModule })));
+const MilestoneModuleView = lazy(() => import("./components/modules/MilestoneModuleView").then(m => ({ default: m.MilestoneModuleView })));
+const BaselinePlanningModule = lazy(() => import("./components/modules/BaselinePlanningModule").then(m => ({ default: m.BaselinePlanningModule })));
+const AdministrationModule = lazy(() => import("./components/modules/AdministrationModule").then(m => ({ default: m.AdministrationModule })));
 
 import type { PurchaseOrder, ProductLine, Milestone, Role } from "./types";
 
@@ -118,6 +118,7 @@ const MainAppContent: React.FC = () => {
       <div className="flex flex-1 overflow-hidden">
         <Sidebar activeModule={activeModule} setActiveModule={handleSelectModule} delayedCount={delayedCount} atRiskCount={atRiskCount} delayedSummary={delayedSummary} />
         <main className="flex-1 bg-slate-50 overflow-y-auto">
+          <Suspense fallback={<div className="p-8 text-xs text-slate-500 font-medium">Loading module...</div>}>
           {activeModule === "Dashboard" && (
             <DashboardModule 
               onSelectPO={(po) => setSelectedPOId(po.id)} 
@@ -190,10 +191,13 @@ const MainAppContent: React.FC = () => {
             />
           )}
           {activeModule === "Product Catalog" && <ProductCatalogModule />}
+          </Suspense>
         </main>
       </div>
-      <SystemBlueprintModal isOpen={showBlueprintModal} onClose={() => setShowBlueprintModal(false)} />
-      <SystemTestRunner isOpen={showTestRunnerModal} onClose={() => setShowTestRunnerModal(false)} />
+      <Suspense fallback={null}>
+        {showBlueprintModal && <SystemBlueprintModal isOpen={showBlueprintModal} onClose={() => setShowBlueprintModal(false)} />}
+        {showTestRunnerModal && <SystemTestRunner isOpen={showTestRunnerModal} onClose={() => setShowTestRunnerModal(false)} />}
+      </Suspense>
       {manualInputState.isOpen && manualInputState.po && manualInputState.productLine && manualInputState.milestone && (
         <ManualInputModal
           isOpen={manualInputState.isOpen}

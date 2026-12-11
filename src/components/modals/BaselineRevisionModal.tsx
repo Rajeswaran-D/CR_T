@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { X, AlertTriangle, ShieldCheck, CheckCircle2, RefreshCw, Sparkles, Package, Clock } from 'lucide-react';
 import type { PurchaseOrder } from '../../types';
-import { addDays, todayLocal, calculateMilestonesFromBOM } from '../../services/calculationEngine';
+import { addDays, todayLocal, calculateMilestonesFromBOM, getDaysDifference } from '../../services/calculationEngine';
 
 type FlowMilestone = {
   key: string;
@@ -263,9 +263,9 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
     effectiveOverrunCheckDate &&
     effectiveOverrunCheckDate > targetDeliveryDate
   );
-  const overrunDays = isDateExceeded ? (
-    Math.max(0, Math.round((new Date(effectiveOverrunCheckDate).getTime() - new Date(targetDeliveryDate).getTime()) / (1000 * 60 * 60 * 24)))
-  ) : 0;
+  const overrunDays = isDateExceeded
+    ? Math.max(0, getDaysDifference(targetDeliveryDate, effectiveOverrunCheckDate))
+    : 0;
   const isScheduleOverrun = isDateExceeded;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -821,7 +821,7 @@ export const BaselineRevisionModal: React.FC<BaselineRevisionModalProps> = ({
                               <span>{ms.endDate}</span>
                               {ms.key === 'shipment' && ms.endDate > po.committedDeliveryDate && (
                                 <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-amber-100 text-amber-900 border border-amber-300" title="Milestone exceeds committed delivery date">
-                                  +{Math.max(0, Math.round((new Date(ms.endDate).getTime() - new Date(po.committedDeliveryDate).getTime()) / 864e5))}d vs Delivery
+                                  +{Math.max(0, getDaysDifference(po.committedDeliveryDate, ms.endDate))}d vs Delivery
                                 </span>
                               )}
                             </div>

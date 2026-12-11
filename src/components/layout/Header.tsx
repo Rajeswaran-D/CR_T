@@ -64,7 +64,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenTestsModal: _onOpenTestsMo
 
   useEffect(() => {
     checkLiveStatus();
-    const interval = setInterval(checkLiveStatus, 10000);
+    const interval = setInterval(checkLiveStatus, 30000);
     return () => clearInterval(interval);
   }, [checkLiveStatus]);
 
