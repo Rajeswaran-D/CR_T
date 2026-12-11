@@ -118,18 +118,18 @@ const CIRCOR_STANDARD_STAGES: ManufacturingStageDef[] = [
     key: 'sub_supplier_po',
     order: 6,
     name: '6. Sub-Supplier PO',
-    category: 'Purchasing',
-    primaryCause: 'Quote negotiations with suppliers and purchase approval cycles',
-    improvementTip: 'Pre-agree annual rate contracts with approved suppliers to place orders immediately',
+    category: 'Supplier',
+    primaryCause: 'Sub-supplier raw material procurement, quote approval, and foundry delivery delays',
+    improvementTip: 'Pre-agree annual rate contracts and release long-lead raw material POs earlier',
     responsibleRole: 'SCM (Sub-Supplier PO)'
   },
   {
     key: 'material_receipt',
     order: 7,
     name: '7. Material Receipt (GRN)',
-    category: 'Supplier',
-    primaryCause: 'Suppliers took longer to deliver raw metals and test certificates',
-    improvementTip: 'Add extra lead-time buffer to planned schedule and order raw metals earlier',
+    category: 'Stores',
+    primaryCause: 'Incoming GRN logging and physical unloading / dock clearance queue',
+    improvementTip: 'Pre-schedule dock receiving slots and log GRN dates immediately on arrival',
     responsibleRole: 'Stores (Material Receipt)'
   },
   {
@@ -235,7 +235,7 @@ const DeltaChip: React.FC<{
 };
 
 export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportProps> = ({ onSelectPO }) => {
-  const { purchaseOrders } = useApp();
+  const { purchaseOrders, rectifications } = useApp();
 
   // Filter completed / closed orders only
   const completedOrders = useMemo(() => {
@@ -701,18 +701,29 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
 
   // Top 4 delayed stages stats ranked by max repeated delays (frequency of delay across orders)
   const delayedStagesStats = useMemo(() => {
+    const yearPoNumbers = new Set(yearOrders.map(p => p.poNumber));
     const allDelayed = CIRCOR_STANDARD_STAGES.map(item => {
       const stat = metrics.stageDelayMap[item.key];
+      const recordedReasons = (stat?.reasons || []).filter(Boolean);
+      const impactedPoNums = Array.from(new Set((stat?.impactedPOs || []).map(p => p.poNumber)));
+      const primaryDelayCause = recordedReasons.length > 0
+        ? `${recordedReasons.slice(0, 2).join(' • ')}${recordedReasons.length > 2 ? ` (+${recordedReasons.length - 2} more)` : ''}${impactedPoNums.length > 0 ? ` [${impactedPoNums.slice(0, 3).join(', ')}${impactedPoNums.length > 3 ? ', …' : ''}]` : ''}`
+        : `Recorded schedule overrun (+${stat?.totalDays || 0}d across ${stat?.orders || 0} ${(stat?.orders || 0) === 1 ? 'order' : 'orders'}${impactedPoNums.length > 0 ? `: ${impactedPoNums.slice(0, 3).join(', ')}` : ''})`;
+
+      const stageRects = rectifications.filter(r => r.milestoneKey === item.key && yearPoNumbers.has(r.poNumber));
+      const bestRect = stageRects.find(r => r.status === 'Approved' || r.status === 'Implemented') || stageRects[0];
+      const avgStageDelay = stat && stat.orders > 0 ? Math.round((stat.totalDays / stat.orders) * 10) / 10 : 0;
+      const improvementTip = bestRect
+        ? `${bestRect.title}${bestRect.impactDaysSaved > 0 ? ` (Est. -${bestRect.impactDaysSaved}d)` : ''}`
+        : `Avg +${avgStageDelay}d/order — ${item.improvementTip}`;
 
       return {
         key: item.key,
         order: item.order,
         name: item.name,
         category: item.category,
-        // Generic per-stage cause from the standard catalog (intentionally NOT a single
-        // order's recorded reason — this is a standard annual report, not an order log).
-        primaryDelayCause: item.primaryCause,
-        improvementTip: item.improvementTip,
+        primaryDelayCause,
+        improvementTip,
         responsibleRole: item.responsibleRole,
         delayDays: stat?.totalDays || 0,
         ordersCount: stat?.orders || 0,
@@ -738,7 +749,7 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
       stage.responsibleRole.toLowerCase().includes(q) ||
       stage.category.toLowerCase().includes(q)
     ));
-  }, [metrics.stageDelayMap, stageSearch]);
+  }, [metrics.stageDelayMap, stageSearch, yearOrders, rectifications]);
 
   const delayedStagesCount = useMemo(() => {
     return CIRCOR_STANDARD_STAGES.filter(item => (metrics.stageDelayMap[item.key]?.totalDays || 0) > 0).length;
@@ -766,12 +777,26 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
     });
   }, [yearOrders, statusFilter, searchQuery]);
 
-  // Export individual single order PDF with full baseline schedule, delay logs, milestones, and product lines
+  const escapeHtml = (val: unknown): string =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  // Export individual single order PDF with full baseline schedule, delay logs, milestones, materials, and product lines
   const handleExportSingleOrderPDF = (po: PurchaseOrder) => {
     const compDate = getCompletionDate(po);
     const startDate = getOrderStartDate(po);
     const effDelay = getPOEffectiveDelay(po);
     const isDelayed = effDelay > 0;
+    const fasterDays = (!isDelayed && compDate && po.committedDeliveryDate && compDate < po.committedDeliveryDate)
+      ? getDaysDifference(compDate, po.committedDeliveryDate)
+      : 0;
+    const actualCycleDays = (startDate && compDate && compDate >= startDate)
+      ? Math.max(1, getDaysDifference(startDate, compDate) + 1)
+      : 0;
     const bottleneck = getPOBottleneckInfo(po);
     const recDays = getPORecoveredDays(po);
     const booked = typeof po.bookedAmount === 'number' && !isNaN(po.bookedAmount) ? po.bookedAmount : 0;
@@ -780,82 +805,168 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
     const revCount = po.revisions?.length || 0;
     const generatedAt = new Date().toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' });
 
-    // Milestone rows across the primary product line
-    const line = po.productLines[0];
-    const milestones = line?.milestones || [];
-    const lastMs = milestones[milestones.length - 1];
-    const baselineEnd = lastMs?.committedBaselineEndDate || po.revisedDeliveryDate;
+    // Baseline end across ALL product lines (slowest line governs order baseline end)
+    const baselineEnd = po.productLines
+      .map(pl => (pl.milestones || [])[(pl.milestones || []).length - 1]?.committedBaselineEndDate)
+      .filter((d): d is string => Boolean(d))
+      .sort()
+      .slice(-1)[0] || po.revisedDeliveryDate;
     const targetDeliv = po.actualDeliveryDate || po.committedDeliveryDate;
     const hasBaselineOverrun = Boolean(baselineEnd && targetDeliv && baselineEnd > targetDeliv);
     const overrunDays = hasBaselineOverrun
-      ? Math.max(0, Math.round((new Date(baselineEnd).getTime() - new Date(targetDeliv).getTime()) / 864e5))
+      ? Math.max(0, getDaysDifference(targetDeliv, baselineEnd))
       : 0;
     const latestRev = po.revisions && po.revisions.length > 0 ? po.revisions[po.revisions.length - 1] : null;
+    const poRects = rectifications.filter(r => r.poNumber === po.poNumber);
 
-    const milestoneRows = milestones.map((ms, idx) => {
-      const step = delayLog.delaySteps.find(s => s.stageKey === ms.key || s.stageOrder === ms.stageOrder);
-      const isRecovery = step?.isRecovery;
-      const delayAdded = step?.stageDelayAdded || 0;
-      const varDays = typeof ms.varianceDays === 'number' ? ms.varianceDays : 0;
-      const cleanName = (ms.name || '').replace(/^(\d+\.)+\s*/, '');
-      const isStage3Baseline = idx === 2 || ms.stageOrder === 3 || ms.key === 'pm_baseline' || ms.key === 'baseline_review';
-      const stage3Reason = ms.delayReason || latestRev?.reason || (po.revisions && po.revisions.length > 0 ? po.revisions[po.revisions.length - 1].reason : null) || (po.revisions && po.revisions.length > 0 ? po.revisions[0].reason : null);
+    const buildLineMilestonesHTML = (pl: PurchaseOrder['productLines'][number], lineIdx: number) => {
+      const milestones = pl.milestones || [];
+      const rows = milestones.map((ms, idx) => {
+        const step = delayLog.delaySteps.find(s =>
+          (!s.productLineId || s.productLineId === pl.id) &&
+          (s.stageKey === ms.key || s.stageOrder === ms.stageOrder)
+        );
+        const delayAdded = step?.stageDelayAdded || 0;
+        const varDays = typeof ms.varianceDays === 'number' ? ms.varianceDays : 0;
+        const cleanName = escapeHtml((ms.name || '').replace(/^(\d+\.)+\s*/, ''));
+        const isStage3Baseline = idx === 2 || ms.stageOrder === 3 || ms.key === 'pm_baseline' || ms.key === 'baseline_review';
+        const stage3Reason = ms.delayReason || latestRev?.reason || (po.revisions && po.revisions.length > 0 ? po.revisions[po.revisions.length - 1].reason : null) || (po.revisions && po.revisions.length > 0 ? po.revisions[0].reason : null);
 
-      let varianceBadge = '<span style="color:#64748b;font-weight:600;">0d</span>';
-      if (varDays > 0) {
-        varianceBadge = `<span style="color:#be123c;font-weight:700;">+${varDays}d</span>`;
-      } else if (varDays < 0) {
-        varianceBadge = `<span style="color:#059669;font-weight:700;">${varDays}d</span>`;
-      }
+        let varianceBadge = '<span style="color:#64748b;font-weight:600;">0d</span>';
+        if (varDays > 0) {
+          varianceBadge = `<span style="color:#be123c;font-weight:700;">+${varDays}d</span>`;
+        } else if (varDays < 0) {
+          varianceBadge = `<span style="color:#059669;font-weight:700;">${varDays}d</span>`;
+        }
 
-      let impactBadge = '—';
-      if (isStage3Baseline && (stage3Reason || hasBaselineOverrun)) {
-        impactBadge = `<span style="background:${hasBaselineOverrun ? '#fef3c7' : '#e0f2fe'};color:${hasBaselineOverrun ? '#92400e' : '#0369a1'};border:1px solid ${hasBaselineOverrun ? '#fcd34d' : '#bae6fd'};padding:2px 6px;border-radius:4px;font-size:9px;font-weight:700;">${hasBaselineOverrun ? `+${overrunDays}d baseline change` : `Rev ${revCount || 1} edited`}</span>`;
-      } else if (delayAdded > 0) {
-        impactBadge = `<span style="background:#ffe4e6;color:#9f1239;padding:2px 6px;border-radius:4px;font-size:9px;font-weight:700;">+${delayAdded}d delay</span>`;
-      } else if (delayAdded < 0) {
-        impactBadge = `<span style="background:#d1fae5;color:#065f46;padding:2px 6px;border-radius:4px;font-size:9px;font-weight:700;">${delayAdded}d resolved</span>`;
-      }
+        let impactBadge = '—';
+        if (isStage3Baseline && (stage3Reason || hasBaselineOverrun)) {
+          impactBadge = `<span style="background:${hasBaselineOverrun ? '#fef3c7' : '#e0f2fe'};color:${hasBaselineOverrun ? '#92400e' : '#0369a1'};border:1px solid ${hasBaselineOverrun ? '#fcd34d' : '#bae6fd'};padding:2px 5px;border-radius:4px;font-size:8.5px;font-weight:700;white-space:nowrap;">${hasBaselineOverrun ? `+${overrunDays}d base` : `Rev ${revCount || 1}`}</span>`;
+        } else if (delayAdded > 0) {
+          impactBadge = `<span style="background:#ffe4e6;color:#9f1239;padding:2px 5px;border-radius:4px;font-size:8.5px;font-weight:700;white-space:nowrap;">+${delayAdded}d</span>`;
+        } else if (delayAdded < 0) {
+          impactBadge = `<span style="background:#d1fae5;color:#065f46;padding:2px 5px;border-radius:4px;font-size:8.5px;font-weight:700;white-space:nowrap;">${delayAdded}d rec</span>`;
+        } else if (ms.actualEndDate && ms.committedBaselineEndDate && ms.actualEndDate < ms.committedBaselineEndDate) {
+          const stageFast = getDaysDifference(ms.actualEndDate, ms.committedBaselineEndDate);
+          impactBadge = `<span style="background:#ecfdf5;color:#047857;padding:2px 5px;border-radius:4px;font-size:8.5px;font-weight:700;white-space:nowrap;">${stageFast}d faster</span>`;
+        }
 
-      const reason = isStage3Baseline && stage3Reason
-        ? stage3Reason
-        : (ms.delayReason || step?.delayReason || (delayAdded > 0 ? 'Schedule overrun' : (delayAdded < 0 ? 'Time recovered' : '—')));
-      const cat = isStage3Baseline && (stage3Reason || hasBaselineOverrun)
-        ? 'Baseline Revision'
-        : (ms.delayCategory || step?.delayCategory || '—');
+        const rawReason = isStage3Baseline && stage3Reason
+          ? stage3Reason
+          : (ms.delayReason || step?.delayReason || (delayAdded > 0 ? 'Schedule overrun' : (delayAdded < 0 ? 'Time recovered' : '—')));
+        const rawCat = isStage3Baseline && (stage3Reason || hasBaselineOverrun)
+          ? 'Baseline Revision'
+          : (ms.delayCategory || step?.delayCategory || '—');
 
-      return `<tr style="font-size:9.5px;border-bottom:1px solid #f1f5f9;background:${idx % 2 === 0 ? '#ffffff' : '#fcfcfd'};">
-        <td style="padding:5px 8px;font-weight:700;color:#334155;">${ms.stageOrder || idx + 1}. ${cleanName}</td>
-        <td style="padding:5px 8px;font-family:monospace;color:#475569;">${ms.committedBaselineStartDate || '—'} → ${ms.committedBaselineEndDate || '—'}</td>
-        <td style="padding:5px 8px;font-family:monospace;color:#0f172a;font-weight:600;">${ms.currentBaselineEndDate || ms.committedBaselineEndDate || '—'}</td>
-        <td style="padding:5px 8px;font-family:monospace;color:${ms.actualEndDate ? '#0f172a' : '#64748b'};">${ms.actualStartDate || '—'} → ${ms.actualEndDate || (ms.status === 'Completed' ? 'Done' : '—')}</td>
-        <td style="padding:5px 8px;text-align:center;">${varianceBadge}</td>
-        <td style="padding:5px 8px;text-align:center;">${impactBadge}</td>
-        <td style="padding:5px 8px;color:#475569;">${reason}</td>
-        <td style="padding:5px 8px;color:#64748b;font-size:9px;">${cat}</td>
-      </tr>`;
-    }).join('');
+        return `<tr style="font-size:9px;border-bottom:1px solid #f1f5f9;background:${idx % 2 === 0 ? '#ffffff' : '#fcfcfd'};">
+          <td style="padding:4.5px 6px;font-weight:700;color:#334155;">${ms.stageOrder || idx + 1}. ${cleanName}</td>
+          <td style="padding:4.5px 6px;font-family:monospace;color:#475569;white-space:nowrap;">${escapeHtml(ms.committedBaselineStartDate || '—')} → ${escapeHtml(ms.committedBaselineEndDate || '—')}</td>
+          <td style="padding:4.5px 6px;font-family:monospace;color:#0f172a;font-weight:600;white-space:nowrap;">${escapeHtml(ms.currentBaselineEndDate || ms.committedBaselineEndDate || '—')}</td>
+          <td style="padding:4.5px 6px;font-family:monospace;color:${ms.actualEndDate ? '#0f172a' : '#64748b'};white-space:nowrap;">${escapeHtml(ms.actualStartDate || '—')} → ${escapeHtml(ms.actualEndDate || (ms.status === 'Completed' ? 'Done' : '—'))}</td>
+          <td style="padding:4.5px 6px;text-align:center;">${varianceBadge}</td>
+          <td style="padding:4.5px 6px;text-align:center;">${impactBadge}</td>
+          <td style="padding:4.5px 6px;color:#475569;word-break:break-word;">${escapeHtml(rawReason)}</td>
+          <td style="padding:4.5px 6px;color:#64748b;font-size:8.5px;">${escapeHtml(rawCat)}</td>
+        </tr>`;
+      }).join('');
+
+      const mats = pl.materials || [];
+      const materialsHTML = mats.length > 0
+        ? `<div style="margin-top:6px;margin-bottom:4px;">
+            <div style="font-size:8.5px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:3px;">Raw Materials BOM (${mats.length})</div>
+            <table style="width:100%;border-collapse:collapse;font-size:8.5px;border:1px solid #e2e8f0;">
+              <thead><tr style="background:#f8fafc;color:#475569;border-bottom:1px solid #e2e8f0;">
+                <th style="padding:3px 6px;">Item Code</th>
+                <th style="padding:3px 6px;">Supplier</th>
+                <th style="padding:3px 6px;text-align:center;">Lead</th>
+                <th style="padding:3px 6px;">Ordered</th>
+                <th style="padding:3px 6px;">Expected</th>
+                <th style="padding:3px 6px;">Received</th>
+              </tr></thead>
+              <tbody>
+                ${mats.map(m => `<tr style="border-bottom:1px solid #f1f5f9;">
+                  <td style="padding:3px 6px;font-family:monospace;font-weight:700;">${escapeHtml(m.itemCode || '—')}${m.isCriticalPath ? ' ★' : ''}</td>
+                  <td style="padding:3px 6px;">${escapeHtml(m.supplierName || '—')}</td>
+                  <td style="padding:3px 6px;text-align:center;font-family:monospace;">${m.leadTimeDays || 0}d</td>
+                  <td style="padding:3px 6px;font-family:monospace;">${escapeHtml(m.orderedDate || '—')}</td>
+                  <td style="padding:3px 6px;font-family:monospace;">${escapeHtml(m.expectedDate || '—')}</td>
+                  <td style="padding:3px 6px;font-family:monospace;font-weight:700;color:#047857;">${escapeHtml(m.receivedDate || '—')}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>`
+        : '';
+
+      return `<div class="section-block" style="margin-bottom:14px;">
+        ${po.productLines.length > 1 ? `<div style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px 6px 0 0;padding:5px 8px;font-size:10px;font-weight:800;color:#0f172a;display:flex;justify-content:space-between;">
+          <span>${escapeHtml(pl.lineNumber || `LINE-${lineIdx + 1}`)}: ${escapeHtml(pl.productName)} (${escapeHtml(pl.designType || 'Existing Design')} · Qty ${pl.qty || 1})</span>
+          <span style="font-family:monospace;${(pl.overallVarianceDays || 0) > 0 ? 'color:#be123c;' : 'color:#059669;'}">Line Var: ${(pl.overallVarianceDays || 0) > 0 ? `+${pl.overallVarianceDays}d` : `${pl.overallVarianceDays || 0}d`}</span>
+        </div>` : ''}
+        <table>
+          <thead>
+            <tr>
+              <th style="width:20%;">Milestone Stage</th>
+              <th style="width:16%;">Original Baseline</th>
+              <th style="width:10%;">Current Target</th>
+              <th style="width:16%;">Actual Dates</th>
+              <th style="width:5%;text-align:center;">Var</th>
+              <th style="width:7%;text-align:center;">Impact</th>
+              <th style="width:20%;">Logged Reason</th>
+              <th style="width:6%;">Category</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+        ${materialsHTML}
+      </div>`;
+    };
+
+    const allLineLedgersHTML = po.productLines.map((pl, idx) => buildLineMilestonesHTML(pl, idx)).join('');
+
+    const rectificationsHTML = poRects.length > 0
+      ? `<div class="section-block" style="margin-top:12px;">
+          <h3 style="font-size:10px;font-weight:800;color:#0f172a;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.5px;">Corrective &amp; Rectification Actions (${poRects.length})</h3>
+          <table style="width:100%;border-collapse:collapse;font-size:9px;">
+            <thead><tr style="background:#f8fafc;color:#475569;font-weight:700;border-bottom:1px solid #e2e8f0;">
+              <th style="padding:4px 6px;">Stage</th>
+              <th style="padding:4px 6px;">Action</th>
+              <th style="padding:4px 6px;">Owner</th>
+              <th style="padding:4px 6px;text-align:center;">Est. Saved</th>
+              <th style="padding:4px 6px;text-align:center;">Status</th>
+            </tr></thead>
+            <tbody>
+              ${poRects.map(r => `<tr style="border-bottom:1px solid #f1f5f9;">
+                <td style="padding:4px 6px;font-weight:600;">${escapeHtml(r.milestoneName || r.milestoneKey)}</td>
+                <td style="padding:4px 6px;">${escapeHtml(r.title)}</td>
+                <td style="padding:4px 6px;">${escapeHtml(r.assignedTo || '—')}</td>
+                <td style="padding:4px 6px;text-align:center;font-family:monospace;">${r.impactDaysSaved || 0}d</td>
+                <td style="padding:4px 6px;text-align:center;font-weight:700;">${escapeHtml(r.status)}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`
+      : '';
 
     // Revisions table if any revisions exist
     const revisionsHTML = (po.revisions && po.revisions.length > 0)
-      ? `<div style="margin-top:12px;">
-          <h3 style="font-size:11px;font-weight:800;color:#0f172a;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.5px;">Approved Baseline Revisions (${po.revisions.length})</h3>
-          <table style="width:100%;border-collapse:collapse;font-size:9.5px;">
+      ? `<div class="section-block" style="margin-top:12px;">
+          <h3 style="font-size:10px;font-weight:800;color:#0f172a;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.5px;">Approved Baseline Revisions (${po.revisions.length})</h3>
+          <table style="width:100%;border-collapse:collapse;font-size:9px;">
             <thead><tr style="background:#f8fafc;color:#475569;font-weight:700;border-bottom:1px solid #e2e8f0;">
-              <th style="padding:4px 8px;text-align:left;">Rev #</th>
-              <th style="padding:4px 8px;text-align:left;">Approved By</th>
-              <th style="padding:4px 8px;text-align:left;">Date</th>
-              <th style="padding:4px 8px;text-align:left;">Doc Ref</th>
-              <th style="padding:4px 8px;text-align:left;">Reason</th>
+              <th style="padding:4px 6px;text-align:left;">Rev #</th>
+              <th style="padding:4px 6px;text-align:left;">Approved By</th>
+              <th style="padding:4px 6px;text-align:left;">Date</th>
+              <th style="padding:4px 6px;text-align:left;">Doc Ref</th>
+              <th style="padding:4px 6px;text-align:left;">Reason</th>
             </tr></thead>
             <tbody>
               ${po.revisions.map((rev, rIdx) => `
                 <tr style="border-bottom:1px solid #f1f5f9;">
-                  <td style="padding:4px 8px;font-weight:700;">Rev ${rev.revNumber ?? rIdx}</td>
-                  <td style="padding:4px 8px;">${rev.approvedBy || 'Project Manager'}</td>
-                  <td style="padding:4px 8px;font-family:monospace;">${rev.approvedAt ? rev.approvedAt.slice(0, 10) : '—'}</td>
-                  <td style="padding:4px 8px;font-family:monospace;">${rev.docRef || '—'}</td>
-                  <td style="padding:4px 8px;">${rev.reason || 'Baseline schedule update'}</td>
+                  <td style="padding:4px 6px;font-weight:700;">Rev ${rev.revNumber ?? rIdx}</td>
+                  <td style="padding:4px 6px;">${escapeHtml(rev.approvedBy || 'Project Manager')}</td>
+                  <td style="padding:4px 6px;font-family:monospace;">${escapeHtml(rev.approvedAt ? rev.approvedAt.slice(0, 10) : '—')}</td>
+                  <td style="padding:4px 6px;font-family:monospace;">${escapeHtml(rev.docRef || '—')}</td>
+                  <td style="padding:4px 6px;">${escapeHtml(rev.reason || 'Baseline schedule update')}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -865,10 +976,10 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
 
     // Product lines summary
     const productLinesHTML = po.productLines.map((pl, idx) => `
-      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">
+      <div class="card" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">
         <div>
-          <div style="font-weight:800;color:#0f172a;font-size:11px;">${pl.lineNumber || `LINE-${idx + 1}`}: ${pl.productName}</div>
-          <div style="font-size:9px;color:#64748b;margin-top:2px;">Design: <strong>${pl.designType || 'Existing Design'}</strong> · Qty: <strong>${pl.qty || 1} units</strong> · Category: ${pl.category || 'Standard'}</div>
+          <div style="font-weight:800;color:#0f172a;font-size:10.5px;">${escapeHtml(pl.lineNumber || `LINE-${idx + 1}`)}: ${escapeHtml(pl.productName)}</div>
+          <div style="font-size:9px;color:#64748b;margin-top:2px;">Design: <strong>${escapeHtml(pl.designType || 'Existing Design')}</strong> · Qty: <strong>${pl.qty || 1} units</strong> · Category: ${escapeHtml(pl.category || 'Standard')}</div>
         </div>
         <div style="text-align:right;">
           <span style="font-size:10px;font-weight:700;font-family:monospace;${(pl.overallVarianceDays || 0) > 0 ? 'color:#be123c;' : 'color:#059669;'}">
@@ -882,7 +993,7 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Order Report — ${po.poNumber}</title>
+<title>Order Report — ${escapeHtml(po.poNumber)}</title>
 <style>
   @page { size: A4 portrait; margin: 12mm 10mm; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -892,11 +1003,13 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
   .subtitle { font-size: 10px; color: #64748b; margin-top: 2px; }
   .badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 9px; font-weight: 700; text-transform: uppercase; }
   .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
-  .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 7px 10px; }
+  .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 7px 10px; break-inside: avoid; page-break-inside: avoid; }
   .card-label { font-size: 8px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
-  .card-val { font-size: 12px; font-weight: 800; color: #0f172a; margin-top: 2px; }
+  .card-val { font-size: 11.5px; font-weight: 800; color: #0f172a; margin-top: 2px; }
   table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; padding: 5px 8px; font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.5px; background: #f1f5f9; color: #475569; border-bottom: 1px solid #cbd5e1; }
+  thead { display: table-header-group; }
+  tr, .section-block { break-inside: avoid; page-break-inside: avoid; }
+  th { text-align: left; padding: 5px 6px; font-size: 8px; text-transform: uppercase; letter-spacing: 0.4px; background: #f1f5f9; color: #475569; border-bottom: 1px solid #cbd5e1; }
   .footer { text-align: center; font-size: 8px; color: #94a3b8; padding-top: 10px; border-top: 1px solid #e2e8f0; margin-top: 14px; }
   @media print {
     .no-print { display: none !important; }
@@ -914,21 +1027,21 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
 <!-- HEADER -->
 <div class="header">
   <div>
-    <div style="display:flex;align-items:center;gap:8px;">
-      <div class="title">${po.poNumber}</div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <div class="title">${escapeHtml(po.poNumber)}</div>
       <span class="badge" style="${isDelayed ? 'background:#ffe4e6;color:#9f1239;border:1px solid #fda4af;' : 'background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;'}">
-        ${isDelayed ? `+${effDelay}d Delayed` : 'Delivered On-Time'}
+        ${isDelayed ? `+${effDelay}d Delayed` : fasterDays > 0 ? `Delivered ${fasterDays} ${fasterDays === 1 ? 'day' : 'days'} faster` : 'Delivered On-Time'}
       </span>
-      ${po.isClosed ? '<span class="badge" style="background:#e2e8f0;color:#334155;">Closed & Archived</span>' : ''}
+      ${po.isClosed ? '<span class="badge" style="background:#e2e8f0;color:#334155;">Closed &amp; Archived</span>' : ''}
     </div>
     <div class="subtitle">
-      Customer: <strong style="color:#0f172a;">${po.customerName}</strong> · PO Ref: <span style="font-family:monospace;">${po.customerPoRef || '—'}</span> · Contract Review: <span style="font-family:monospace;">${po.contractReviewRef || '—'}</span>
+      Customer: <strong style="color:#0f172a;">${escapeHtml(po.customerName)}</strong> · Contract Review: <span style="font-family:monospace;">${escapeHtml(po.contractReviewRef || '—')}</span>${actualCycleDays > 0 ? ` · Cycle: <strong style="font-family:monospace;">${actualCycleDays}d</strong>` : ''}
     </div>
   </div>
   <div style="text-align:right;">
     <div style="font-weight:800;color:#059669;font-size:11px;">ORDER COMPLETION DOSSIER</div>
-    <div style="font-size:9px;color:#64748b;">Generated: ${generatedAt}</div>
-    ${booked > 0 ? `<div style="font-size:13px;font-weight:900;color:#0f172a;margin-top:2px;">${formatUSD(booked)}</div>` : ''}
+    <div style="font-size:9px;color:#64748b;">Generated: ${escapeHtml(generatedAt)}</div>
+    ${booked > 0 ? `<div style="font-size:13px;font-weight:900;color:#0f172a;margin-top:2px;">${escapeHtml(formatUSD(booked))}</div>` : ''}
   </div>
 </div>
 
@@ -936,32 +1049,34 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
 <div class="grid-4">
   <div class="card">
     <div class="card-label">Order Start Date</div>
-    <div class="card-val" style="font-family:monospace;">${startDate}</div>
+    <div class="card-val" style="font-family:monospace;">${escapeHtml(startDate)}</div>
   </div>
   <div class="card">
-    <div class="card-label">Original Baseline Date</div>
-    <div class="card-val" style="font-family:monospace;">${po.committedDeliveryDate || '—'}</div>
+    <div class="card-label">Committed Delivery Date</div>
+    <div class="card-val" style="font-family:monospace;">${escapeHtml(po.committedDeliveryDate || '—')}</div>
   </div>
   <div class="card" style="border-color:#bbf7d0;background:#f0fdf4;">
-    <div class="card-label" style="color:#166534;">Current Approved Baseline${revCount > 0 ? ` (Rev ${revCount - 1})` : ''}</div>
-    <div class="card-val" style="font-family:monospace;color:#166534;">${currentBaseline || '—'}</div>
+    <div class="card-label" style="color:#166534;">Approved Baseline${revCount > 0 ? ` (Rev ${revCount - 1})` : ''}</div>
+    <div class="card-val" style="font-family:monospace;color:#166534;">${escapeHtml(currentBaseline || '—')}</div>
   </div>
   <div class="card" style="${isDelayed ? 'border-color:#fecdd3;background:#fff1f2;' : 'border-color:#bbf7d0;background:#f0fdf4;'}">
     <div class="card-label" style="${isDelayed ? 'color:#9f1239;' : 'color:#166534;'}">Actual Delivery Date</div>
-    <div class="card-val" style="font-family:monospace;${isDelayed ? 'color:#be123c;' : 'color:#166534;'}">${compDate || '—'}</div>
+    <div class="card-val" style="font-family:monospace;${isDelayed ? 'color:#be123c;' : 'color:#166534;'}">${escapeHtml(compDate || '—')}</div>
   </div>
 </div>
 
 <!-- DELAY & BOTTLENECK SUMMARY BANNER -->
 <div style="display:grid;grid-template-columns:${bottleneck.hasBottleneck ? '1.5fr 1fr' : '1fr'};gap:8px;margin-bottom:12px;">
-  <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;">
+  <div class="card">
     <div style="font-size:8px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:2px;">Delivery Schedule Performance</div>
     <div style="font-size:11px;font-weight:700;color:#0f172a;">
       ${isDelayed
         ? `Delivered late with +${effDelay} days overrun against baseline schedule.`
-        : (recDays > 0
-          ? `Delivered 100% on schedule — resolved +${recDays} days of mid-flow delays before final delivery.`
-          : 'Delivered 100% on schedule with zero milestone variance.')
+        : fasterDays > 0
+          ? `Delivered ${fasterDays} ${fasterDays === 1 ? 'day' : 'days'} faster than committed delivery date.`
+          : (recDays > 0
+            ? `Delivered 100% on schedule — resolved +${recDays} days of mid-flow delays before final delivery.`
+            : 'Delivered 100% on schedule with zero milestone variance.')
       }
     </div>
     <div style="font-size:9px;color:#64748b;margin-top:2px;">
@@ -970,13 +1085,13 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
   </div>
 
   ${bottleneck.hasBottleneck ? `
-    <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:8px 10px;">
+    <div class="card" style="background:#fff7ed;border-color:#fed7aa;">
       <div style="font-size:8px;font-weight:700;color:#c2410c;text-transform:uppercase;margin-bottom:2px;">Primary Bottleneck Stage</div>
       <div style="font-size:11px;font-weight:800;color:#9a3412;">
-        ${bottleneck.stageName} ${bottleneck.isDelayed ? `(+${bottleneck.delayDays}d)` : ''}
+        ${escapeHtml(bottleneck.stageName)} ${bottleneck.isDelayed ? `(+${bottleneck.delayDays}d)` : ''}
       </div>
       <div style="font-size:9px;color:#7c2d12;margin-top:2px;">
-        Reason: <strong>${bottleneck.reason || 'Schedule overrun at this stage'}</strong>
+        Reason: <strong>${escapeHtml(bottleneck.reason || 'Schedule overrun at this stage')}</strong>
       </div>
     </div>
   ` : ''}
@@ -990,57 +1105,45 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
 
 <!-- 14-STAGE MANUFACTURING & DELAY LOG LEDGER -->
 ${hasBaselineOverrun ? `
-<div style="margin-bottom:10px;padding:8px 12px;background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;font-size:10px;color:#78350f;">
-  <strong>Baseline Changes Note:</strong> Baseline schedule (<strong>${baselineEnd}</strong>) exceeded ${po.actualDeliveryDate ? 'actual' : 'committed'} delivery date (<strong>${targetDeliv}</strong>) by <strong>+${overrunDays} days</strong>.
-  ${latestRev?.reason ? `<br/><span style="color:#92400e;margin-top:2px;display:inline-block;">Reason: ${latestRev.reason}</span>` : ''}
+<div class="card" style="margin-bottom:10px;background:#fef3c7;border-color:#fcd34d;font-size:10px;color:#78350f;">
+  <strong>Baseline Changes Note:</strong> Baseline schedule (<strong>${escapeHtml(baselineEnd)}</strong>) exceeded ${po.actualDeliveryDate ? 'actual' : 'committed'} delivery date (<strong>${escapeHtml(targetDeliv)}</strong>) by <strong>+${overrunDays} days</strong>.
+  ${latestRev?.reason ? `<br/><span style="color:#92400e;margin-top:2px;display:inline-block;">Reason: ${escapeHtml(latestRev.reason)}</span>` : ''}
 </div>
 ` : ''}
 <div>
   <h3 style="font-size:10px;font-weight:800;color:#0f172a;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.5px;">14-Stage Milestone Baseline &amp; Delay Log Ledger</h3>
-  <table>
-    <thead>
-      <tr>
-        <th style="width:24%;">Milestone Stage</th>
-        <th style="width:17%;">Original Baseline</th>
-        <th style="width:11%;">Current Target</th>
-        <th style="width:17%;">Actual Dates</th>
-        <th style="width:6%;text-align:center;">Var</th>
-        <th style="width:10%;text-align:center;">Delay Log</th>
-        <th style="width:10%;">Logged Reason</th>
-        <th style="width:5%;">Category</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${milestoneRows}
-    </tbody>
-  </table>
+  ${allLineLedgersHTML}
 </div>
+
+${rectificationsHTML}
 
 ${revisionsHTML}
 
 ${po.closureNotes ? `
-  <div style="margin-top:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;">
+  <div class="card" style="margin-top:12px;">
     <div style="font-size:8px;font-weight:700;color:#64748b;text-transform:uppercase;">PO Closure Notes</div>
-    <div style="font-size:10px;color:#0f172a;margin-top:2px;font-style:italic;">"${po.closureNotes}"</div>
+    <div style="font-size:10px;color:#0f172a;margin-top:2px;font-style:italic;">"${escapeHtml(po.closureNotes)}"</div>
   </div>
 ` : ''}
 
 <div class="footer">
-  PO ${po.poNumber} Completion &amp; Baseline Performance Report · CIRCOR E2E Tracker · Generated on ${generatedAt}
+  PO ${escapeHtml(po.poNumber)} Completion &amp; Baseline Performance Report · CIRCOR E2E Tracker · Generated on ${escapeHtml(generatedAt)}
 </div>
 
 </body>
 </html>`;
 
     const printWindow = window.open('', '_blank', 'width=1000,height=800');
-    if (printWindow) {
-      printWindow.document.write(htmlContent);
-      printWindow.document.close();
-      setTimeout(() => {
-        printWindow.focus();
-        printWindow.print();
-      }, 500);
+    if (!printWindow) {
+      window.alert('Popup blocked by browser. Please allow popups for this site to export/print the PDF report.');
+      return;
     }
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+    setTimeout(() => {
+      printWindow.focus();
+      printWindow.print();
+    }, 500);
   };
 
   // Max value for the Bottleneck SVG Bar Chart
