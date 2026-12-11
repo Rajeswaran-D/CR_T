@@ -711,7 +711,7 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
         : `Recorded schedule overrun (+${stat?.totalDays || 0}d across ${stat?.orders || 0} ${(stat?.orders || 0) === 1 ? 'order' : 'orders'}${impactedPoNums.length > 0 ? `: ${impactedPoNums.slice(0, 3).join(', ')}` : ''})`;
 
       const stageRects = rectifications.filter(r => r.milestoneKey === item.key && yearPoNumbers.has(r.poNumber));
-      const bestRect = stageRects.find(r => r.status === 'Approved' || r.status === 'Implemented') || stageRects[0];
+      const bestRect = stageRects.find(r => r.status === 'Accepted' || r.status === 'Implemented') || stageRects[0];
       const avgStageDelay = stat && stat.orders > 0 ? Math.round((stat.totalDays / stat.orders) * 10) / 10 : 0;
       const improvementTip = bestRect
         ? `${bestRect.title}${bestRect.impactDaysSaved > 0 ? ` (Est. -${bestRect.impactDaysSaved}d)` : ''}`

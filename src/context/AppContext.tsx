@@ -2259,7 +2259,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             return {
               ...m,
               delayReason: reason || m.delayReason,
-              delayCategory: m.delayCategory || 'Baseline Revision'
+              delayCategory: m.delayCategory || ('Baseline Revision' as DelayCategory)
             };
           }
           return m;
