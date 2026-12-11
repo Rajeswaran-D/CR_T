@@ -8,13 +8,19 @@ import { getPOManufacturingStatus } from '../../utils/statusUtils';
 import { getDaysDifference } from '../../services/calculationEngine';
 
 function getOrderBaselinePerformance(po: PurchaseOrder) {
-  const firstLine = po.productLines[0];
-  const lastMilestone = firstLine?.milestones[firstLine.milestones.length - 1];
+  const allLastMilestones = po.productLines
+    .map(l => l.milestones[l.milestones.length - 1])
+    .filter(Boolean);
   const allLastDone = po.productLines.length > 0 && po.productLines.every(l => {
     const lm = l.milestones[l.milestones.length - 1];
     return Boolean(lm?.actualEndDate);
   });
-  const actualDeliveryDate = po.actualDeliveryDate || (allLastDone ? lastMilestone?.actualEndDate : undefined);
+  const maxActualEndDate = allLastDone
+    ? allLastMilestones.reduce((latest, lm) => (lm?.actualEndDate && lm.actualEndDate > latest ? lm.actualEndDate : latest), '')
+    : undefined;
+  const maxBaselineEndDate = allLastMilestones
+    .reduce((latest, lm) => (lm?.committedBaselineEndDate && lm.committedBaselineEndDate > latest ? lm.committedBaselineEndDate : latest), '');
+  const actualDeliveryDate = po.actualDeliveryDate || maxActualEndDate;
   const orderFasterDays = (actualDeliveryDate && po.committedDeliveryDate && actualDeliveryDate < po.committedDeliveryDate)
     ? getDaysDifference(actualDeliveryDate, po.committedDeliveryDate)
     : 0;
@@ -42,7 +48,7 @@ function getOrderBaselinePerformance(po: PurchaseOrder) {
     }
   }
 
-  return { actualDeliveryDate, orderFasterDays, fasterStages };
+  return { actualDeliveryDate, maxBaselineEndDate, orderFasterDays, fasterStages };
 }
 
 export interface BaselinePlanningModuleProps {
@@ -214,19 +220,22 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
             <div className="py-12 text-center text-slate-400 text-sm">No in-flight orders in progress.</div>
           ) : (
             activeOrders.map(po => {
-              const firstLine = po.productLines[0];
-              const corbMilestone = firstLine?.milestones.find(m => m.key === 'corb_release');
               const allCorbCompleted = po.productLines.length > 0 && po.productLines.every(l => {
                 const corb = l.milestones.find(m => m.key === 'corb_release');
                 return Boolean(corb?.actualEndDate) && corb?.status === 'Completed';
               });
               const corbCompleted = allCorbCompleted;
-              const corbEnd = corbMilestone?.actualEndDate || 'Pending CORB';
-              const lastMilestone = firstLine?.milestones[firstLine.milestones.length - 1];
+              const corbDates = po.productLines
+                .map(l => l.milestones.find(m => m.key === 'corb_release')?.actualEndDate)
+                .filter((d): d is string => Boolean(d))
+                .sort();
+              const corbEnd = corbCompleted && corbDates.length > 0
+                ? corbDates[corbDates.length - 1]
+                : (corbDates[0] || 'Pending CORB');
               const isPending = po.status === 'Baseline Pending' && !po.isClosed;
               const statusSummary = getPOManufacturingStatus(po);
               const isDelayed = statusSummary.isDelayed;
-              const { actualDeliveryDate, orderFasterDays, fasterStages } = getOrderBaselinePerformance(po);
+              const { actualDeliveryDate, maxBaselineEndDate, orderFasterDays, fasterStages } = getOrderBaselinePerformance(po);
 
               return (
                 <div key={po.id} className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -258,7 +267,7 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
                           {corbCompleted ? 'CORB Completed' : 'Awaiting Stage 2 CORB'}
                         </span>
                       </span>
-                      <span className="font-bold text-slate-700">Planned End: <strong className="font-mono text-slate-900">{lastMilestone?.committedBaselineEndDate || po.committedDeliveryDate}</strong></span>
+                      <span className="font-bold text-slate-700">Planned End: <strong className="font-mono text-slate-900">{maxBaselineEndDate || po.committedDeliveryDate}</strong></span>
                       <span className="flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5" /> 
                         Committed Delivery: <strong className="font-mono text-slate-900">{po.committedDeliveryDate}</strong>
@@ -285,7 +294,7 @@ export const BaselinePlanningModule: React.FC<BaselinePlanningModuleProps> = ({ 
                     )}
                     {/* Baseline Revision / Manual Edit Reason */}
                     {(() => {
-                      const currentBaselineEnd = lastMilestone?.committedBaselineEndDate || po.revisedDeliveryDate;
+                      const currentBaselineEnd = maxBaselineEndDate || po.revisedDeliveryDate;
                       const latestRev = po.revisions && po.revisions.length > 0 ? po.revisions[po.revisions.length - 1] : null;
                       const hasOverrun = Boolean(currentBaselineEnd && po.committedDeliveryDate && currentBaselineEnd > po.committedDeliveryDate);
                       const overrunDays = hasOverrun ? Math.max(0, Math.round((new Date(currentBaselineEnd).getTime() - new Date(po.committedDeliveryDate).getTime()) / 864e5)) : 0;

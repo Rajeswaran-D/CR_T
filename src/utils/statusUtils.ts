@@ -232,12 +232,22 @@ export function getPOManufacturingStatus(po: PurchaseOrder): POStatusSummary {
       ? formatLineStageName(activeMilestone.key, line)
       : (delayDays > 0 && delayOriginEntries[0] ? formatLineStageName(delayOriginEntries[0].milestone.key, delayOriginEntries[0].line) : undefined));
 
+  const explicitDelayEntries = delayOriginEntries.filter(
+    e => e.delayReason && !e.delayReason.startsWith('Inherited') && !e.delayReason.startsWith('Cascaded')
+  );
+  const distinctMultiLineReasons = po.productLines.length > 1 && explicitDelayEntries.length > 1
+    ? explicitDelayEntries
+        .map(e => `${e.line.lineNumber || e.line.productName}: ${e.delayReason}`)
+        .filter((val, idx, arr) => arr.indexOf(val) === idx)
+    : [];
   const delayReason = delayDays > 0
-    ? ((rootDelayEntry?.delayReason && !rootDelayEntry.delayReason.startsWith('Inherited'))
-        ? rootDelayEntry.delayReason
-        : (line.delayReason && !line.delayReason.startsWith('Inherited')
-          ? line.delayReason
-          : (rootDelayEntry ? rootDelayEntry.milestone.name : (delayedStageName || activeMilestone?.name))))
+    ? (distinctMultiLineReasons.length > 1
+        ? distinctMultiLineReasons.join(' | ')
+        : ((rootDelayEntry?.delayReason && !rootDelayEntry.delayReason.startsWith('Inherited'))
+            ? rootDelayEntry.delayReason
+            : (line.delayReason && !line.delayReason.startsWith('Inherited')
+              ? line.delayReason
+              : (rootDelayEntry ? rootDelayEntry.milestone.name : (delayedStageName || activeMilestone?.name)))))
     : undefined;
 
   const lastRevNum = (po.revisions && po.revisions.length > 0) ? po.revisions.length - 1 : 0;

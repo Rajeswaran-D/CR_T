@@ -1525,14 +1525,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, '');
 
       const refreshed = withRefreshedStatus(p, updatedLines);
-      const maxOverallVariance = Math.max(...updatedLines.map(l => l.overallVarianceDays || 0), 0);
-      const calculatedRevisedDelivery = (maxOverallVariance > 0 && p.committedDeliveryDate)
-        ? addDays(p.committedDeliveryDate, maxOverallVariance)
-        : ((maxFinalForecast && maxFinalForecast > p.committedDeliveryDate) ? maxFinalForecast : p.committedDeliveryDate);
+      const calculatedRevisedDelivery = maxFinalForecast || p.committedDeliveryDate;
+      const allLinesShipped = updatedLines.length > 0 && updatedLines.every(l => {
+        const lm = (l.milestones || []).slice(-1)[0];
+        return Boolean(lm?.actualEndDate);
+      });
+      const maxActualShipDate = allLinesShipped
+        ? updatedLines.reduce((latest, l) => {
+            const d = (l.milestones || []).slice(-1)[0]?.actualEndDate || '';
+            return d > latest ? d : latest;
+          }, '')
+        : undefined;
 
       return {
         ...refreshed,
         revisedDeliveryDate: calculatedRevisedDelivery,
+        actualDeliveryDate: p.actualDeliveryDate || maxActualShipDate,
         lastUpdatedBy: itemsForPO[0]?.user || activeRole,
         lastUpdatedAt: new Date().toISOString()
       };
@@ -1772,8 +1780,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const recalculatedTarget = recalculated.milestones.find(ms => ms.key === stageKey);
         const hasCalculatedDelay = recalculatedTarget?.status === 'Delayed' || (recalculatedTarget?.varianceDays || 0) > 0;
 
-        if (hasCalculatedDelay && recalculatedTarget) {
-          recalculatedTarget.delayReason = workNotes || `Delay calculated from the ${stageKey} date entered: ${effectiveDate}.`;
+        if (hasCalculatedDelay && recalculatedTarget && workNotes) {
+          recalculatedTarget.delayReason = workNotes;
+        } else if (hasCalculatedDelay && recalculatedTarget && !recalculatedTarget.delayReason) {
+          recalculatedTarget.delayReason = `Delay calculated from the ${stageKey} date entered: ${effectiveDate}.`;
         }
 
         return recalculated;
@@ -1787,14 +1797,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, '');
 
       const refreshed = withRefreshedStatus(p, updatedLines);
-      const maxOverallVariance = Math.max(...updatedLines.map(l => l.overallVarianceDays || 0), 0);
-      const calculatedRevisedDelivery = (maxOverallVariance > 0 && p.committedDeliveryDate)
-        ? addDays(p.committedDeliveryDate, maxOverallVariance)
-        : ((maxFinalForecast && maxFinalForecast > p.committedDeliveryDate) ? maxFinalForecast : p.committedDeliveryDate);
+      const calculatedRevisedDelivery = maxFinalForecast || p.committedDeliveryDate;
+      const allLinesShipped = updatedLines.length > 0 && updatedLines.every(l => {
+        const lm = (l.milestones || []).slice(-1)[0];
+        return Boolean(lm?.actualEndDate);
+      });
+      const maxActualShipDate = allLinesShipped
+        ? updatedLines.reduce((latest, l) => {
+            const d = (l.milestones || []).slice(-1)[0]?.actualEndDate || '';
+            return d > latest ? d : latest;
+          }, '')
+        : undefined;
 
       return {
         ...refreshed,
         revisedDeliveryDate: calculatedRevisedDelivery,
+        actualDeliveryDate: p.actualDeliveryDate || maxActualShipDate,
         lastUpdatedBy: user,
         lastUpdatedAt: new Date().toISOString()
       };

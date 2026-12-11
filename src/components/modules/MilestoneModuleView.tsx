@@ -2347,15 +2347,19 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
                 const stageMap = new Map<number, { stageOrder: number; stageName: string; addedDelay: number; delayReason?: string }>();
                 allPreviousDelays.forEach(d => {
                   const existing = stageMap.get(d.stageOrder);
+                  const labeledReason = d.delayReason && batchModal.selectedLineIds.length > 1 ? `${d.lineName}: ${d.delayReason}` : d.delayReason;
                   if (!existing) {
                     stageMap.set(d.stageOrder, {
                       stageOrder: d.stageOrder,
                       stageName: d.stageName,
                       addedDelay: d.addedDelayDays,
-                      delayReason: d.delayReason
+                      delayReason: labeledReason
                     });
                   } else {
                     existing.addedDelay = Math.max(existing.addedDelay, d.addedDelayDays);
+                    if (labeledReason && (!existing.delayReason || !existing.delayReason.includes(labeledReason))) {
+                      existing.delayReason = existing.delayReason ? `${existing.delayReason} | ${labeledReason}` : labeledReason;
+                    }
                   }
                 });
 

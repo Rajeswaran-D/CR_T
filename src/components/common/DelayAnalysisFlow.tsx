@@ -684,21 +684,34 @@ export const DelayAnalysisFlow: React.FC<DelayAnalysisFlowProps> = ({
                     </div>
                   ) : null}
 
-                  {/* Delay Reason Explanation */}
-                  {step.delayReason && (
+                  {/* Delay Reason Explanation (shows per-product reasons when multiple lines share a delayed stage) */}
+                  {(step.delayReason || (step.affectedProducts && step.affectedProducts.some(p => p.delayReason))) && (
                     <div className="pt-2 border-t border-slate-100 text-xs text-slate-800 flex items-start gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
                       <AlertCircle className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isRecovery ? 'text-emerald-600' : 'text-rose-500'}`} />
-                      <div className="space-y-0.5">
+                      <div className="space-y-1 flex-1">
                         <span className={`text-[10px] font-mono font-bold uppercase tracking-wider block ${isRecovery ? 'text-emerald-700' : 'text-rose-700'}`}>
                           {isRecovery ? 'Recovery Note:' : 'Reason / Root Cause:'}
                         </span>
-                        <span className="font-medium text-slate-900 text-xs leading-relaxed">
-                          {step.delayReason}
-                        </span>
-                        {step.productLineName && (
-                          <span className="text-[10px] text-slate-500 font-mono block pt-0.5">
-                            Recorded on: <strong className="text-slate-800">{step.lineNumber ? `${step.lineNumber} - ` : ''}{step.productLineName}</strong>
-                          </span>
+                        {step.affectedProducts && step.affectedProducts.length > 1 ? (
+                          <div className="space-y-1">
+                            {step.affectedProducts.map(p => (
+                              <div key={p.lineId} className="text-xs text-slate-900 leading-relaxed">
+                                <span className="font-mono font-bold text-indigo-800">{p.lineNumber || p.productName}:</span>{' '}
+                                <span className="font-medium">{p.delayReason || step.delayReason}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <>
+                            <span className="font-medium text-slate-900 text-xs leading-relaxed">
+                              {step.delayReason}
+                            </span>
+                            {step.productLineName && (
+                              <span className="text-[10px] text-slate-500 font-mono block pt-0.5">
+                                Recorded on: <strong className="text-slate-800">{step.lineNumber ? `${step.lineNumber} - ` : ''}{step.productLineName}</strong>
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>

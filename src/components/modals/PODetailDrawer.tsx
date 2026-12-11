@@ -18,7 +18,7 @@ import {
   Clock
 } from 'lucide-react';
 import { getPOManufacturingStatus, getStageFriendlyName } from '../../utils/statusUtils';
-import { getMilestoneRevisedDates } from '../../services/calculationEngine';
+import { getMilestoneRevisedDates, getDaysDifference } from '../../services/calculationEngine';
 import { BaselineRevisionModal } from './BaselineRevisionModal';
 import { OrderProgressOverview } from '../common/OrderProgressOverview';
 import { DelayAnalysisFlow } from '../common/DelayAnalysisFlow';
@@ -371,6 +371,10 @@ export const PODetailDrawer: React.FC<PODetailDrawerProps> = ({
                       : (finalMs?.forecastEndDate || po.revisedDeliveryDate || lineBaseline);
                     const isLineDelayed = (line.overallVarianceDays && line.overallVarianceDays > 0) || (lineRevised > lineBaseline);
 
+                    const lineDelayDays = (line.overallVarianceDays && line.overallVarianceDays > 0)
+                      ? line.overallVarianceDays
+                      : (lineRevised > lineBaseline ? getDaysDifference(lineBaseline, lineRevised) : 0);
+
                     return (
                       <div
                         key={line.id || idx}
@@ -386,7 +390,7 @@ export const PODetailDrawer: React.FC<PODetailDrawerProps> = ({
                                 ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
                                 : 'bg-slate-200 border-slate-300 text-slate-700'
                             }`}>
-                            {isLineDelayed ? `+${line.overallVarianceDays || 3}d Delay` : line.status || 'On Track'}
+                            {isLineDelayed ? `+${lineDelayDays}d Delay` : line.status || 'On Track'}
                           </span>
                         </div>
 
@@ -681,8 +685,9 @@ export const PODetailDrawer: React.FC<PODetailDrawerProps> = ({
                       const prevRevDates = prevMs ? getMilestoneRevisedDates(prevMs, index > 1 ? selectedLine.milestones[index - 2] : null, po.poDate, po.committedDeliveryDate) : null;
                       const prevEffectiveEnd = prevMs?.actualEndDate || prevRevDates?.revisedEnd || prevMs?.forecastEndDate;
 
-                      const delayedLineWithReason = productLineMilestones.find(p => p.delayReason && !p.delayReason.startsWith('Cascaded delay') && !p.delayReason.startsWith('Inherited delay'));
-                      const stageDelayReason = delayedLineWithReason?.delayReason || (ms.delayReason && !ms.delayReason.startsWith('Cascaded delay') && !ms.delayReason.startsWith('Inherited delay') ? ms.delayReason : undefined);
+                      const stageDelayReason = (ms.delayReason && !ms.delayReason.startsWith('Cascaded delay') && !ms.delayReason.startsWith('Inherited delay'))
+                        ? ms.delayReason
+                        : undefined;
 
                       return (
                         <React.Fragment key={ms.id}>
