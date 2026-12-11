@@ -821,11 +821,9 @@ export const YearlyCompletedOrdersReport: React.FC<YearlyCompletedOrdersReportPr
 
     const buildLineMilestonesHTML = (pl: PurchaseOrder['productLines'][number], lineIdx: number) => {
       const milestones = pl.milestones || [];
+      const lineDelayLog = extractDelayFlow(po, pl.id);
       const rows = milestones.map((ms, idx) => {
-        const step = delayLog.delaySteps.find(s =>
-          (!s.productLineId || s.productLineId === pl.id) &&
-          (s.stageKey === ms.key || s.stageOrder === ms.stageOrder)
-        );
+        const step = lineDelayLog.delaySteps.find(s => s.stageKey === ms.key || s.stageOrder === ms.stageOrder);
         const delayAdded = step?.stageDelayAdded || 0;
         const varDays = typeof ms.varianceDays === 'number' ? ms.varianceDays : 0;
         const cleanName = escapeHtml((ms.name || '').replace(/^(\d+\.)+\s*/, ''));
@@ -2206,17 +2204,25 @@ ${po.closureNotes ? `
         const pBase = previewPO.revisedDeliveryDate || previewPO.committedDeliveryDate || '—';
         const pStart = getOrderStartDate(previewPO);
         const pComp = getCompletionDate(previewPO);
-        const pLine = previewPO.productLines[0];
-        const pMilestones = pLine?.milestones || [];
+        const pFasterDays = (!pIsDelayed && pComp && previewPO.committedDeliveryDate && pComp < previewPO.committedDeliveryDate)
+          ? getDaysDifference(pComp, previewPO.committedDeliveryDate)
+          : 0;
+        const pActualCycleDays = (pStart && pComp && pComp >= pStart)
+          ? Math.max(1, getDaysDifference(pStart, pComp) + 1)
+          : 0;
         const pRevs = previewPO.revisions || [];
-        const pLastMs = pMilestones[pMilestones.length - 1];
-        const pBaselineEnd = pLastMs?.committedBaselineEndDate || previewPO.revisedDeliveryDate;
+        const pBaselineEnd = previewPO.productLines
+          .map(pl => (pl.milestones || [])[(pl.milestones || []).length - 1]?.committedBaselineEndDate)
+          .filter((d): d is string => Boolean(d))
+          .sort()
+          .slice(-1)[0] || previewPO.revisedDeliveryDate;
         const pDeliveryTarget = previewPO.actualDeliveryDate || previewPO.committedDeliveryDate;
         const pHasBaselineOverrun = Boolean(pBaselineEnd && pDeliveryTarget && pBaselineEnd > pDeliveryTarget);
         const pOverrunDays = pHasBaselineOverrun
-          ? Math.max(0, Math.round((new Date(pBaselineEnd).getTime() - new Date(pDeliveryTarget).getTime()) / 864e5))
+          ? Math.max(0, getDaysDifference(pDeliveryTarget, pBaselineEnd))
           : 0;
         const pLatestRev = pRevs.length > 0 ? pRevs[pRevs.length - 1] : null;
+        const pRects = rectifications.filter(r => r.poNumber === previewPO.poNumber);
 
         return (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -2278,11 +2284,15 @@ ${po.closureNotes ? `
                         <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
                           pIsDelayed ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                         }`}>
-                          {pIsDelayed ? `+${pEffDelay}d Delayed` : 'Delivered On-Time'}
+                          {pIsDelayed
+                            ? `+${pEffDelay}d Delayed`
+                            : pFasterDays > 0
+                              ? `Delivered ${pFasterDays} ${pFasterDays === 1 ? 'day' : 'days'} faster`
+                              : 'Delivered On-Time'}
                         </span>
                       </div>
                       <div className="text-xs text-slate-500 mt-1">
-                        Customer: <strong className="text-slate-900">{previewPO.customerName}</strong> · PO Ref: <span className="font-mono">{previewPO.customerPoRef || '—'}</span> · Contract Review: <span className="font-mono">{previewPO.contractReviewRef || '—'}</span>
+                        Customer: <strong className="text-slate-900">{previewPO.customerName}</strong> · Contract Review: <span className="font-mono">{previewPO.contractReviewRef || '—'}</span>{pActualCycleDays > 0 && <> · Cycle: <strong className="font-mono text-slate-800">{pActualCycleDays}d</strong></>}
                       </div>
                     </div>
                     <div className="text-right">
@@ -2325,6 +2335,8 @@ ${po.closureNotes ? `
                       <div className="text-xs font-bold text-slate-900 mt-1">
                         {pIsDelayed
                           ? `Delivered late with +${pEffDelay} days overrun against baseline.`
+                          : pFasterDays > 0
+                          ? `Delivered ${pFasterDays} ${pFasterDays === 1 ? 'day' : 'days'} faster than committed delivery date.`
                           : pRecDays > 0
                           ? `Delivered on schedule — recovered +${pRecDays}d of mid-flow delay.`
                           : 'Delivered 100% on schedule with zero milestone variance.'}
@@ -2385,89 +2397,173 @@ ${po.closureNotes ? `
                     </div>
                   )}
 
-                  {/* 14-Stage Milestone Baseline & Delay Ledger */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
+                  {/* 14-Stage Milestone Baseline & Delay Ledger (Per Product Line) */}
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
                       <h4 className="text-[11px] font-black uppercase text-slate-700 tracking-wider">
                         14-Stage Milestone Baseline &amp; Delay Ledger
                       </h4>
                       <span className="text-[10px] text-slate-400 font-mono">14 CIRCOR Standard Milestones</span>
                     </div>
-                    <div className="border border-slate-200 rounded-xl overflow-x-auto shadow-2xs">
-                      <table className="w-full min-w-[760px] text-left text-[11px] border-collapse">
+                    {previewPO.productLines.map((pl, plIdx) => {
+                      const plFlow = extractDelayFlow(previewPO, pl.id);
+                      const plMilestones = pl.milestones || [];
+                      const plMats = pl.materials || [];
+                      return (
+                        <div key={pl.id} className="space-y-2">
+                          {previewPO.productLines.length > 1 && (
+                            <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg flex items-center justify-between text-xs font-bold text-slate-900">
+                              <span>{pl.lineNumber || `LINE-${plIdx + 1}`}: {pl.productName} ({pl.designType || 'Existing Design'} · Qty {pl.qty || 1})</span>
+                              <span className={`font-mono ${(pl.overallVarianceDays || 0) > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                Line Var: {(pl.overallVarianceDays || 0) > 0 ? `+${pl.overallVarianceDays}d` : `${pl.overallVarianceDays || 0}d`}
+                              </span>
+                            </div>
+                          )}
+                          <div className="border border-slate-200 rounded-xl overflow-x-auto shadow-2xs">
+                            <table className="w-full min-w-[760px] text-left text-[11px] border-collapse">
+                              <thead>
+                                <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 font-bold uppercase text-[9px]">
+                                  <th className="p-2.5 whitespace-nowrap">Stage</th>
+                                  <th className="p-2.5 whitespace-nowrap">Original Baseline</th>
+                                  <th className="p-2.5 whitespace-nowrap">Current Target</th>
+                                  <th className="p-2.5 whitespace-nowrap">Actual Dates</th>
+                                  <th className="p-2.5 text-center whitespace-nowrap">Var</th>
+                                  <th className="p-2.5 text-center whitespace-nowrap">Delay Impact</th>
+                                  <th className="p-2.5 whitespace-nowrap">Logged Reason</th>
+                                  <th className="p-2.5 whitespace-nowrap">Category</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {plMilestones.map((ms, idx) => {
+                                  const step = plFlow.delaySteps.find(s => s.stageKey === ms.key || s.stageOrder === ms.stageOrder);
+                                  const delayAdded = step?.stageDelayAdded || 0;
+                                  const varDays = typeof ms.varianceDays === 'number' ? ms.varianceDays : 0;
+                                  const cleanStageName = (ms.name || '').replace(/^(\d+\.)+\s*/, '');
+                                  const isStage3Baseline = idx === 2 || ms.stageOrder === 3 || ms.key === 'pm_baseline' || ms.key === 'baseline_review';
+                                  const stage3Reason = ms.delayReason || pLatestRev?.reason || (pRevs.length > 0 ? pRevs[pRevs.length - 1].reason : null) || (pRevs.length > 0 ? pRevs[0].reason : null);
+                                  const stageFast = (!delayAdded && ms.actualEndDate && ms.committedBaselineEndDate && ms.actualEndDate < ms.committedBaselineEndDate)
+                                    ? getDaysDifference(ms.actualEndDate, ms.committedBaselineEndDate)
+                                    : 0;
+
+                                  const reason = isStage3Baseline && stage3Reason
+                                    ? stage3Reason
+                                    : (ms.delayReason || step?.delayReason || (delayAdded > 0 ? 'Schedule overrun' : (delayAdded < 0 ? 'Time recovered' : '—')));
+
+                                  const cat = isStage3Baseline && (stage3Reason || pHasBaselineOverrun)
+                                    ? 'Baseline Revision'
+                                    : (ms.delayCategory || step?.delayCategory || '—');
+
+                                  return (
+                                    <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                                      <td className="p-2.5 font-bold text-slate-800 whitespace-nowrap">{ms.stageOrder || idx + 1}. {cleanStageName}</td>
+                                      <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">{ms.committedBaselineStartDate || '—'} → {ms.committedBaselineEndDate || '—'}</td>
+                                      <td className="p-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap">{ms.currentBaselineEndDate || ms.committedBaselineEndDate || '—'}</td>
+                                      <td className="p-2.5 font-mono text-slate-700 whitespace-nowrap">{ms.actualStartDate || '—'} → {ms.actualEndDate || (ms.status === 'Completed' ? 'Done' : '—')}</td>
+                                      <td className="p-2.5 text-center font-bold whitespace-nowrap">
+                                        {varDays > 0 ? <span className="text-rose-700">+{varDays}d</span> : varDays < 0 ? <span className="text-emerald-700">{varDays}d</span> : <span className="text-slate-400">0d</span>}
+                                      </td>
+                                      <td className="p-2.5 text-center whitespace-nowrap">
+                                        {isStage3Baseline && (stage3Reason || pHasBaselineOverrun) ? (
+                                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                            pHasBaselineOverrun
+                                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                              : 'bg-cyan-100 text-cyan-900 border-cyan-300'
+                                          }`}>
+                                            {pHasBaselineOverrun ? `+${pOverrunDays}d baseline change` : `Rev ${pRevs.length || 1} baseline edit`}
+                                          </span>
+                                        ) : delayAdded > 0 ? (
+                                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-100 text-rose-800">+{delayAdded}d delay</span>
+                                        ) : delayAdded < 0 ? (
+                                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800">{delayAdded}d resolved</span>
+                                        ) : stageFast > 0 ? (
+                                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">{stageFast}d faster</span>
+                                        ) : <span className="text-slate-400">—</span>}
+                                      </td>
+                                      <td className="p-2.5 text-slate-600 max-w-[220px]" title={reason}>
+                                        {isStage3Baseline && stage3Reason ? (
+                                          <div className="flex items-center gap-1.5" title={stage3Reason}>
+                                            <span className="font-bold text-cyan-950 bg-cyan-100/90 px-1.5 py-0.2 rounded border border-cyan-300 text-[9px] shrink-0">
+                                              Reason:
+                                            </span>
+                                            <span className="text-slate-900 font-semibold truncate">{stage3Reason}</span>
+                                          </div>
+                                        ) : (
+                                          <span className="truncate block">{reason}</span>
+                                        )}
+                                      </td>
+                                      <td className="p-2.5 text-slate-400 font-mono text-[10px] whitespace-nowrap">{cat}</td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                          {plMats.length > 0 && (
+                            <div className="border border-slate-200 rounded-lg overflow-x-auto">
+                              <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-600">
+                                Raw Materials BOM ({plMats.length})
+                              </div>
+                              <table className="w-full text-left text-[10px] border-collapse">
+                                <thead>
+                                  <tr className="bg-slate-50/70 text-slate-500 border-b border-slate-200">
+                                    <th className="p-2">Item Code</th>
+                                    <th className="p-2">Supplier</th>
+                                    <th className="p-2 text-center">Lead</th>
+                                    <th className="p-2">Ordered</th>
+                                    <th className="p-2">Expected</th>
+                                    <th className="p-2">Received</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 font-mono">
+                                  {plMats.map((m, mIdx) => (
+                                    <tr key={mIdx}>
+                                      <td className="p-2 font-bold text-slate-800">{m.itemCode || '—'}{m.isCriticalPath ? ' ★' : ''}</td>
+                                      <td className="p-2 font-sans text-slate-600">{m.supplierName || '—'}</td>
+                                      <td className="p-2 text-center">{m.leadTimeDays || 0}d</td>
+                                      <td className="p-2 text-slate-600">{m.orderedDate || '—'}</td>
+                                      <td className="p-2 text-slate-600">{m.expectedDate || '—'}</td>
+                                      <td className="p-2 font-bold text-emerald-700">{m.receivedDate || '—'}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Corrective & Rectification Actions */}
+                  {pRects.length > 0 && (
+                    <div>
+                      <h4 className="text-[11px] font-black uppercase text-slate-700 tracking-wider mb-2">
+                        Corrective &amp; Rectification Actions ({pRects.length})
+                      </h4>
+                      <table className="w-full text-left text-[11px] border border-slate-200 rounded-lg overflow-hidden">
                         <thead>
-                          <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 font-bold uppercase text-[9px]">
-                            <th className="p-2.5 whitespace-nowrap">Stage</th>
-                            <th className="p-2.5 whitespace-nowrap">Original Baseline</th>
-                            <th className="p-2.5 whitespace-nowrap">Current Target</th>
-                            <th className="p-2.5 whitespace-nowrap">Actual Dates</th>
-                            <th className="p-2.5 text-center whitespace-nowrap">Var</th>
-                            <th className="p-2.5 text-center whitespace-nowrap">Delay Impact</th>
-                            <th className="p-2.5 whitespace-nowrap">Logged Reason</th>
-                            <th className="p-2.5 whitespace-nowrap">Category</th>
+                          <tr className="bg-slate-100 text-slate-600 font-bold uppercase text-[9px]">
+                            <th className="p-2">Stage</th>
+                            <th className="p-2">Action</th>
+                            <th className="p-2">Owner</th>
+                            <th className="p-2 text-center">Est. Saved</th>
+                            <th className="p-2 text-center">Status</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {pMilestones.map((ms, idx) => {
-                            const step = pFlow.delaySteps.find(s => s.stageKey === ms.key || s.stageOrder === ms.stageOrder);
-                            const delayAdded = step?.stageDelayAdded || 0;
-                            const varDays = typeof ms.varianceDays === 'number' ? ms.varianceDays : 0;
-                            const cleanStageName = (ms.name || '').replace(/^(\d+\.)+\s*/, '');
-                            const isStage3Baseline = idx === 2 || ms.stageOrder === 3 || ms.key === 'pm_baseline' || ms.key === 'baseline_review';
-                            const stage3Reason = ms.delayReason || pLatestRev?.reason || (pRevs.length > 0 ? pRevs[pRevs.length - 1].reason : null) || (pRevs.length > 0 ? pRevs[0].reason : null);
-
-                            const reason = isStage3Baseline && stage3Reason
-                              ? stage3Reason
-                              : (ms.delayReason || step?.delayReason || (delayAdded > 0 ? 'Schedule overrun' : (delayAdded < 0 ? 'Time recovered' : '—')));
-
-                            const cat = isStage3Baseline && (stage3Reason || pHasBaselineOverrun)
-                              ? 'Baseline Revision'
-                              : (ms.delayCategory || step?.delayCategory || '—');
-
-                            return (
-                              <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                                <td className="p-2.5 font-bold text-slate-800 whitespace-nowrap">{ms.stageOrder || idx+1}. {cleanStageName}</td>
-                                <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">{ms.committedBaselineStartDate || '—'} → {ms.committedBaselineEndDate || '—'}</td>
-                                <td className="p-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap">{ms.currentBaselineEndDate || ms.committedBaselineEndDate || '—'}</td>
-                                <td className="p-2.5 font-mono text-slate-700 whitespace-nowrap">{ms.actualStartDate || '—'} → {ms.actualEndDate || (ms.status === 'Completed' ? 'Done' : '—')}</td>
-                                <td className="p-2.5 text-center font-bold whitespace-nowrap">
-                                  {varDays > 0 ? <span className="text-rose-700">+{varDays}d</span> : varDays < 0 ? <span className="text-emerald-700">{varDays}d</span> : <span className="text-slate-400">0d</span>}
-                                </td>
-                                <td className="p-2.5 text-center whitespace-nowrap">
-                                  {isStage3Baseline && (stage3Reason || pHasBaselineOverrun) ? (
-                                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
-                                      pHasBaselineOverrun
-                                        ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                        : 'bg-cyan-100 text-cyan-900 border-cyan-300'
-                                    }`}>
-                                      {pHasBaselineOverrun ? `+${pOverrunDays}d baseline change` : `Rev ${pRevs.length || 1} baseline edit`}
-                                    </span>
-                                  ) : delayAdded > 0 ? (
-                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-100 text-rose-800">+{delayAdded}d delay</span>
-                                  ) : delayAdded < 0 ? (
-                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800">{delayAdded}d resolved</span>
-                                  ) : <span className="text-slate-400">—</span>}
-                                </td>
-                                <td className="p-2.5 text-slate-600 max-w-[200px]" title={reason}>
-                                  {isStage3Baseline && stage3Reason ? (
-                                    <div className="flex items-center gap-1.5" title={stage3Reason}>
-                                      <span className="font-bold text-cyan-950 bg-cyan-100/90 px-1.5 py-0.2 rounded border border-cyan-300 text-[9px] shrink-0">
-                                        Reason:
-                                      </span>
-                                      <span className="text-slate-900 font-semibold truncate">{stage3Reason}</span>
-                                    </div>
-                                  ) : (
-                                    <span className="truncate block">{reason}</span>
-                                  )}
-                                </td>
-                                <td className="p-2.5 text-slate-400 font-mono text-[10px] whitespace-nowrap">{cat}</td>
-                              </tr>
-                            );
-                          })}
+                          {pRects.map((r, rIdx) => (
+                            <tr key={rIdx}>
+                              <td className="p-2 font-semibold text-slate-800">{r.milestoneName || r.milestoneKey}</td>
+                              <td className="p-2 text-slate-700">{r.title}</td>
+                              <td className="p-2 text-slate-600">{r.assignedTo || '—'}</td>
+                              <td className="p-2 text-center font-mono">{r.impactDaysSaved || 0}d</td>
+                              <td className="p-2 text-center font-bold text-slate-800">{r.status}</td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     </div>
-                  </div>
+                  )}
 
                   {/* Approved Revisions (if any) */}
                   {pRevs.length > 0 && (
