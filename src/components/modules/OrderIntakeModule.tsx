@@ -375,30 +375,6 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
 
       {canCreatePO && (
         <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-          {/* Step Header */}
-          <div className="bg-slate-50/70 border-b border-slate-200 px-6 py-4 flex items-center gap-6">
-            {(["details", "confirm", "baseline"] as Step[]).map((s, i) => {
-              const labels = ["1. Order Details & Products", "2. Timeline Review", "3. Baseline Approval"];
-              const isDone = (step === "confirm" && i === 0) || (step === "baseline" && i <= 1 && isCreatedPOApproved);
-              const isCurrent = step === s;
-              const canNavigate = i === 0 && step === "confirm";
-              return (
-                <div key={s} className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!canNavigate}
-                    onClick={() => canNavigate && setStep(s)}
-                    className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center transition-all ${canNavigate ? "cursor-pointer hover:ring-2 hover:ring-emerald-400" : "cursor-default"} ${isDone ? "bg-emerald-600 text-white" : isCurrent ? "bg-emerald-700 text-white ring-2 ring-emerald-200" : "bg-slate-200 text-slate-500"}`}
-                  >
-                    {isDone ? <CheckCircle2 className="w-3.5 h-3.5" /> : i + 1}
-                  </button>
-                  <span className={`text-xs font-semibold ${isCurrent ? "text-emerald-800 font-bold" : isDone ? "text-emerald-700" : "text-slate-400"}`}>{labels[i]}</span>
-                  {i < 2 && <span className="text-slate-300 text-xs ml-2">›</span>}
-                </div>
-              );
-            })}
-          </div>
-
           <div className="p-6 space-y-6">
             {/* ── STEP 1: DETAILS ── */}
             {step === "details" && (
