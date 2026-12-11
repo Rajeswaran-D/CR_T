@@ -2373,7 +2373,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const lineMatLead = lineMaterials.length > 0
         ? Math.max(...lineMaterials.map(m => Number(m.leadTimeDays) || 0), 14)
-        : 14;
+        : (catalogItem ? 0 : 14);
       const lineMfgLead = catalogItem?.manufacturingLeadTimeDays
         ?? (catalogItem ? Math.max(1, catalogItem.totalLeadTimeDays - lineMatLead) : (designType === 'New Design' ? 45 : 24));
       const lineTotalLead = designType === 'New Design'

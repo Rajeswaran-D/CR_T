@@ -165,22 +165,10 @@ export const ProductCatalogModule: React.FC = () => {
     setDesignType('Existing Design');
     setManufacturingDays(24);
     setIsAutoCalc(true);
-    setLeadTimeValue(6);
-    setLeadTimeUnit('Weeks');
+    setLeadTimeValue(24);
+    setLeadTimeUnit('Days');
     setDescription('');
-    setMaterials([
-      {
-        id: `mat-${Date.now()}`,
-        itemCode: '',
-        description: '',
-        supplierName: '',
-        qty: 1,
-        unit: 'Pcs',
-        leadTimeValue: 3,
-        leadTimeUnit: 'Weeks',
-        isCriticalPath: true
-      }
-    ]);
+    setMaterials([]);
     setErrorMsg('');
   };
 
@@ -301,17 +289,7 @@ export const ProductCatalogModule: React.FC = () => {
         isCriticalPath: Boolean(m.isCriticalPath)
       }));
     } else {
-      mats = [{
-        id: `mat-${Date.now()}`,
-        itemCode: '',
-        description: '',
-        supplierName: '',
-        qty: 1,
-        unit: 'Pcs',
-        leadTimeValue: 3,
-        leadTimeUnit: 'Weeks',
-        isCriticalPath: true
-      }];
+      mats = [];
     }
     setMaterials(mats);
 
@@ -508,8 +486,18 @@ export const ProductCatalogModule: React.FC = () => {
 
       <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
         {materials.length === 0 ? (
-          <div className="p-4 bg-white border border-dashed border-slate-300 rounded-xl text-center text-xs text-slate-500">
-            No raw materials added. Click <strong>+ Add Another Raw Material</strong> above if this product requires raw material BOM items.
+          <div className="p-4 bg-white border border-dashed border-slate-300 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+            <div>
+              <div className="font-bold text-slate-800">Direct Shop-Floor Product (No Raw Material BOM)</div>
+              <div className="text-[11px] text-slate-500">Total lead time is driven solely by shop-floor manufacturing &amp; testing ({manufacturingDays} Days).</div>
+            </div>
+            <button
+              type="button"
+              onClick={handleAddMaterial}
+              className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-bold text-[11px] cursor-pointer shrink-0"
+            >
+              + Add Raw Material
+            </button>
           </div>
         ) : (
         materials.map((mat, idx) => (
@@ -827,10 +815,16 @@ export const ProductCatalogModule: React.FC = () => {
                           </span>
                         ))
                       ) : (
-                        <span className="text-slate-400 text-[10px]">Standard Billet</span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-medium">
+                          Direct Manufacturing (No BOM)
+                        </span>
                       )}
                     </div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">{prd.defaultMaterials?.length || 0} Raw Material(s) BOM</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">
+                      {prd.defaultMaterials && prd.defaultMaterials.length > 0
+                        ? `${prd.defaultMaterials.length} Raw Material(s) BOM`
+                        : 'No Raw Materials Required'}
+                    </div>
                   </div>
                 </div>
 

@@ -71,11 +71,14 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
 
   const getLineLeadTime = (l: ProductLineInput) => {
     const cat = l.designType === "Existing Design" ? products.find((p) => p.productName === l.selectedProduct) : undefined;
+    const catMatLead = cat?.defaultMaterials && cat.defaultMaterials.length > 0
+      ? Math.max(...cat.defaultMaterials.map((m) => m.leadTimeDays))
+      : (cat ? 0 : 14);
     const matLead = l.materials.length > 0
       ? Math.max(...l.materials.map((m) => Number(m.leadTimeDays) || 0))
-      : (cat?.defaultMaterials && cat.defaultMaterials.length > 0 ? Math.max(...cat.defaultMaterials.map((m) => m.leadTimeDays)) : 14);
+      : catMatLead;
 
-    const mfgLead = cat?.manufacturingLeadTimeDays ?? (cat ? Math.max(1, cat.totalLeadTimeDays - (cat.defaultMaterials && cat.defaultMaterials.length > 0 ? Math.max(...cat.defaultMaterials.map(m => m.leadTimeDays)) : 14)) : (l.designType === "New Design" ? 45 : 24));
+    const mfgLead = cat?.manufacturingLeadTimeDays ?? (cat ? Math.max(1, cat.totalLeadTimeDays - catMatLead) : (l.designType === "New Design" ? 45 : 24));
     const totalLead = l.designType === "New Design"
       ? Math.max(90, matLead + mfgLead)
       : Math.max(cat?.totalLeadTimeDays || 42, matLead + mfgLead);
