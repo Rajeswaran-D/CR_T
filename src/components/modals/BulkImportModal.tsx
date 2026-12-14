@@ -401,7 +401,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1 text-slate-700">
                   <div className="flex items-center gap-1.5 font-bold text-slate-600 text-[11px]">
                     <Info className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Defaults Applied ({previewResult.info.length}):</span>
+                    <span>Import Assumptions &amp; Estimated Data ({previewResult.info.length}):</span>
                   </div>
                   <ul className="list-disc pl-5 space-y-0.5 text-[11px] text-slate-600">
                     {previewResult.info.map((note, i) => (

@@ -51,7 +51,7 @@ export const STANDARD_STAGES_IMPORT_MAP = [
 export const STAGE_ACTUAL_ALIASES: Record<number, string[]> = {
   1: ['Customer PO Date', 'Customer PO Actual', 'Customer PO Intake', 'PO Intake', 'PO Date', 'Order Date Actual', 'Order Date', 'Date'],
   2: ['CORB Release Actual', 'CORB Actual', 'CORB Actual Date', 'CORB Release Date', 'CORB Release', 'CORB Open Points Closure', 'CORB Open Points', 'CORB', 'S2_CORB_Actual'],
-  3: ['PM Baseline Actual', 'PM Baseline Date', 'PM Baseline', 'Baseline Review & Planning', 'Baseline Review', 'Baseline Actual', 'Baseline Date', 'PM Baseline Schedule', 'S3_PMBaseline_Actual', 'S2_PMBaseline_Actual'],
+  3: ['PM Baseline Actual', 'PM Baseline Date', 'PM Baseline', 'Baseline Review & Planning', 'Baseline Review', 'Baseline Actual', 'Baseline Date', 'PM Baseline Schedule', 'CORB Open Points Closure', 'S3_PMBaseline_Actual', 'S2_PMBaseline_Actual'],
   4: ['BOM Release Actual', 'BOM Actual', 'BOM Release Date', 'BOM Release', 'BOM', 'Mini-BOM Actual', 'Mini-BOM Release Actual', 'Mini BOM Actual'],
   5: ['Work Order Release Actual', 'WO Release Actual', 'WO Actual', 'Work Order Release', 'WO Release Date', 'WO Release', 'Work Order', 'WO', 'PO - Long Leads Actual', 'Long Lead PO Actual', 'PO - Long Leads', 'Long Leads Actual'],
   // "PO" and "PO Date" are deliberately excluded: they are the customer-PO columns on
@@ -108,7 +108,7 @@ export const STAGE_ACTUAL_REJECTS: Record<number, string[]> = {
   1: ['planned', 'delay', 'target', 'forecast'],
   2: ['planned', 'delay', 'target', 'forecast'],
   3: ['planned', 'delay', 'target', 'forecast', 'clarification'],
-  4: ['planned', 'delay', 'target', 'forecast'],
+  4: ['mini-bom', 'minibom', 'planned', 'delay', 'target', 'forecast'],
   5: ['mini-bom', 'minibom', 'planned', 'delay', 'target', 'forecast'],
   6: ['planned', 'delay', 'target', 'forecast', 'longlead', 'long-lead'],
   7: ['planned', 'delay', 'target', 'forecast', 'expected', 'leadtime'],
@@ -126,7 +126,7 @@ export const STAGE_PLANNED_REJECTS: Record<number, string[]> = {
   1: ['actual', 'delay', 'target', 'forecast'],
   2: ['actual', 'delay', 'forecast'],
   3: ['actual', 'delay', 'forecast', 'clarification'],
-  4: ['actual', 'delay', 'forecast'],
+  4: ['mini-bom', 'minibom', 'actual', 'delay', 'forecast'],
   5: ['mini-bom', 'minibom', 'actual', 'delay', 'forecast'],
   6: ['actual', 'delay', 'forecast', 'longlead', 'long-lead'],
   7: ['actual', 'delay', 'forecast', 'leadtime'],
@@ -1057,11 +1057,12 @@ export function parseAndValidateCsv(
   }
 
   let startDataRow = 1;
+  let sourceColumnOffset = 0;
   let rawHeaders = matrix[0];
 
-  // Two-tier (merged) headers are only possible when the first two rows BOTH look like
-  // headers. Checking row 2 alone used to mis-fire on ordinary files whose first data row
-  // happened to contain a word like "Scope" or "COTD" (e.g. a customer named "Scope Ltd").
+  // Two-tier headers normally require both rows to look like headers. Indexed exports
+  // are handled separately below because their second row starts with a numeric row index.
+  // Checking row 2 alone used to mis-fire when a customer name looked like a header.
   const looksLikeHeaderRow = (cells: string[]): boolean => {
     const nonEmpty = cells.filter(c => c.trim().length > 0);
     if (nonEmpty.length === 0) return false;
@@ -1075,8 +1076,12 @@ export function parseAndValidateCsv(
   // while a real data row is dense. The strong markers alone identify the known tracker
   // layout; otherwise both rows must look like headers and row 1 must be sparser.
   const hasTrackerBlockMarker = matrix[0].some(c => /Mini-BOM|PO - Long Leads|Change Requests|Material Receipts/i.test(c.trim()));
+  const hasLeadingExportIndex = normalizeHeader(matrix[0][0] || '') === 'index'
+    && /^\d+$/.test(matrix[1]?.[0]?.trim() || '')
+    && looksLikeHeaderRow(matrix[1]?.slice(1) || []);
+  const subHeaders = hasLeadingExportIndex ? matrix[1]?.slice(1) || [] : matrix[1] || [];
   const is2TierHeader = matrix.length >= 3
-    && looksLikeHeaderRow(matrix[1])
+    && (looksLikeHeaderRow(matrix[1]) || hasLeadingExportIndex)
     && (
       hasTrackerBlockMarker ||
       (looksLikeHeaderRow(matrix[0]) &&
@@ -1085,10 +1090,11 @@ export function parseAndValidateCsv(
 
   if (is2TierHeader) {
     startDataRow = 2;
+    sourceColumnOffset = hasLeadingExportIndex ? 1 : 0;
     let currentCategory = '';
-    rawHeaders = matrix[1].map((subHeader, colIdx) => {
-      const parentHeader = matrix[0][colIdx]?.trim() || '';
-      if (parentHeader) {
+    rawHeaders = subHeaders.map((subHeader, colIdx) => {
+      const parentHeader = matrix[0][colIdx + sourceColumnOffset]?.trim() || '';
+      if (parentHeader && !/^unnamed(?::|$)/i.test(parentHeader)) {
         currentCategory = parentHeader;
       }
       const cleanSub = subHeader?.trim() || '';
@@ -1292,6 +1298,28 @@ export function parseAndValidateCsv(
   if (designTypeIdx === -1) {
     info.push('No "Design Type" column found — every product line was imported as "Existing Design". Add the column to import engineered (New Design) lines.');
   }
+  if (categoryIdx === -1) {
+    info.push('No "Category" column found — every product line was assigned the default category "High-Pressure Control Valves".');
+  }
+  if (poRefIdx === -1) {
+    info.push('No customer PO reference column found — generated placeholder references are used; they are not source PO references.');
+  }
+  if (bookedAmtIdx === -1) {
+    info.push('No booked amount column found — imported purchase orders will have no booked amount.');
+  }
+
+  const stagesWithoutActualColumns = stageColIndices
+    .filter(stage => stage.actualColIdx < 0)
+    .map(stage => stage.name);
+  if (stagesWithoutActualColumns.length > 0) {
+    info.push(`No actual-date columns matched for: ${stagesWithoutActualColumns.join(', ')}. These stages rely on schedule or status-based estimates unless actual dates are added.`);
+  }
+  const stagesWithoutPlannedColumns = stageColIndices
+    .filter(stage => stage.plannedColIdx < 0)
+    .map(stage => stage.name);
+  if (stagesWithoutPlannedColumns.length > 0) {
+    info.push(`No planned-date columns matched for: ${stagesWithoutPlannedColumns.join(', ')}. Their planned dates will be generated from the configured schedule and delivery target.`);
+  }
 
   if (errors.length > 0) {
     return {
@@ -1347,9 +1375,11 @@ export function parseAndValidateCsv(
 
   const poGroups: Map<string, RawPOGroup> = new Map();
   const previewRows: ImportPreviewRow[] = [];
+  let inferredActualDateCount = 0;
+  let statusBridgedDateCount = 0;
 
   for (let r = startDataRow; r < matrix.length; r++) {
-    const row = matrix[r];
+    const row = matrix[r].slice(sourceColumnOffset);
     if (row.length === 0 || row.every(c => !c.trim())) continue;
 
     const rowNum = r + 1;
@@ -1428,6 +1458,18 @@ export function parseAndValidateCsv(
 
     if (rawQty && (isNaN(parsedQty) || parsedQty < 1)) {
       rowErrors.push(`Row #${rowNum}: Invalid Quantity "${rawQty}". Must be a positive integer.`);
+    }
+    if (!rawQty && qtyIdx >= 0) {
+      rowWarnings.push(`Row #${rowNum}: Quantity is blank — defaulted to 1.`);
+    }
+    if (!rawCategory && categoryIdx >= 0) {
+      rowWarnings.push(`Row #${rowNum}: Category is blank — defaulted to "${category}".`);
+    }
+    if (!rawDesign && designTypeIdx >= 0) {
+      rowWarnings.push(`Row #${rowNum}: Design Type is blank — defaulted to "Existing Design".`);
+    }
+    if (!customerPoRef && poRefIdx >= 0) {
+      rowWarnings.push(`Row #${rowNum}: Customer PO reference is blank — a generated placeholder will be used.`);
     }
 
     // A present-but-unreadable amount is a real data problem worth flagging; an absent
@@ -1738,6 +1780,8 @@ export function parseAndValidateCsv(
         const excelDelay = rawLine.stageDelays[m.key];
         const isCompleted = mIdx <= maxCompletedIndex;
         const isActiveStage = mIdx === maxCompletedIndex + 1;
+        if (!explicitActualEnd && actualEnd) inferredActualDateCount++;
+        else if (!explicitActualEnd && isCompleted) statusBridgedDateCount++;
 
         const alignedBase = alignedBaselines[mIdx];
         const explicitPlannedEnd = rawLine.stagePlannedDates[m.key];
@@ -2007,6 +2051,13 @@ export function parseAndValidateCsv(
 
     previewPOs.push(newPO);
   });
+
+  if (inferredActualDateCount > 0) {
+    info.push(`${inferredActualDateCount} missing milestone actual date(s) were estimated between explicit actual dates using stage durations. They are marked AUTO-INFERRED.`);
+  }
+  if (statusBridgedDateCount > 0) {
+    info.push(`${statusBridgedDateCount} completed milestone(s) had no source actual date; their planned dates were used to bridge stage status. They are marked AUTO-BRIDGED.`);
+  }
 
   return {
     isValid: errors.length === 0 && previewPOs.length > 0,

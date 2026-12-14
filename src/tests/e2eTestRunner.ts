@@ -1068,6 +1068,47 @@ console.log('\n📋 GROUP 12B: Bulk Import Parsing Fidelity');
   assert(res.previewPOs[0]?.customerPoRef === 'PO-REF-PO-1', `COTD "100%" is not mistaken for a date (ref=${res.previewPOs[0]?.customerPoRef})`);
 }
 
+// --- Indexed Excel exports keep real headers/data aligned and distinguish Mini-BOM ---
+{
+  const indexedTracker = [
+    'index,Unnamed: 0,Unnamed: 1,Unnamed: 2,Unnamed: 3,Unnamed: 4,Unnamed: 5,Unnamed: 6,Unnamed: 7,Unnamed: 8,Unnamed: 9,Mini-BOM,Unnamed: 11,Unnamed: 12,Unnamed: 13,BOM,Unnamed: 15,Unnamed: 16,Assembly,Unnamed: 18,Unnamed: 19',
+    '0,Project No,Customer Name,PO NO,Scope,Booked Amount,PO Date,Promised Date,CORB Release Date,CORB Open Points Closure,Delay CORB Release,Planned,Actual,Delay,Delay in Mini-BOM,Planned,Actual,Delay,Planned,Actual,Shippment status',
+    '1,PRJ-2026-004,ADNOC,PO-ADNOC-6621,3 inch 900# Pneumatic Control Valve,98000,2026-10-01,2026-12-03,2026-10-07,2026-10-08,0,2026-10-10,2026-10-11,1,1,2026-10-20,2026-10-22,2,2026-11-24,,Pending Material'
+  ].join('\r\n');
+  const res = parseAndValidateCsv(indexedTracker, [], [], []);
+  const po = res.previewPOs[0];
+  const line = po?.productLines[0];
+  const corb = line?.milestones.find(m => m.key === 'corb_release');
+  const baseline = line?.milestones.find(m => m.key === 'pm_baseline');
+  const bom = line?.milestones.find(m => m.key === 'bom_release');
+
+  assert(res.isValid && res.totalPOs === 1, `Indexed tracker header and data rows parse (errors: ${res.errors.join('; ')})`);
+  assert(po?.poNumber === 'PO-ADNOC-6621' && po.customerName === 'ADNOC',
+    `Leading row index is removed without shifting PO/customer values (PO ${po?.poNumber}, customer ${po?.customerName})`);
+  assert(po?.bookedAmount === 98000 && po.committedDeliveryDate === '2026-12-03',
+    `Booked amount and promised date map to their correct fields (amount ${po?.bookedAmount}, delivery ${po?.committedDeliveryDate})`);
+  assert(corb?.actualEndDate === '2026-10-07', `CORB Release Date maps to the CORB milestone (got ${corb?.actualEndDate})`);
+  assert(baseline?.actualEndDate === '2026-10-08',
+    `CORB Open Points Closure maps to the following baseline milestone (got ${baseline?.actualEndDate})`);
+  assert(bom?.actualEndDate === '2026-10-22' && bom.committedBaselineEndDate === '2026-10-20',
+    `BOM stage uses the BOM block, not Mini-BOM (actual ${bom?.actualEndDate}, planned ${bom?.committedBaselineEndDate})`);
+  assert((res.info || []).some(note => note.includes('AUTO-BRIDGED')),
+    'Missing dates bridged from the shipment status are disclosed in the import notes');
+  assert((res.info || []).some(note => note.includes('Quantity 1')),
+    'Missing quantity field and its default are disclosed in the import notes');
+}
+
+{
+  const blankOptionalFields = parseAndValidateCsv(
+    'PO Number,Customer Name,Customer PO Date,Contractual Delivery Date,Product Name,Quantity,Category,Design Type,Customer PO Ref\r\nPO-EMPTY,Acme,2026-09-01,2026-12-01,Valve A,,,,',
+    [], [], []
+  );
+  const rowWarnings = blankOptionalFields.previewRows[0]?.warnings.join(' ') || '';
+  assert(/Quantity is blank/.test(rowWarnings) && /Category is blank/.test(rowWarnings)
+    && /Design Type is blank/.test(rowWarnings) && /Customer PO reference is blank/.test(rowWarnings),
+  'Blank optional cells are individually disclosed instead of silently appearing as source data');
+}
+
 // ---------------------------------------------------------------------------
 // GROUP 13: Year-Wise Completed Orders Reporting, OTIF & Bottleneck Analytics
 // ---------------------------------------------------------------------------
