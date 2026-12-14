@@ -31,7 +31,7 @@ interface BulkImportModalProps {
 }
 
 export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClose, onSuccess }) => {
-  const { purchaseOrders, templates, products, activeRole, importPurchaseOrders } = useApp();
+  const { purchaseOrders, templates, products, activeRole, importPurchaseOrders, config } = useApp();
 
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>('upload');
   const [csvText, setCsvText] = useState('');
@@ -59,7 +59,10 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
   if (!isOpen) return null;
 
   const runValidation = (text: string) => {
-    const result = parseAndValidateCsv(text, purchaseOrders, templates, products, activeRole);
+    const result = parseAndValidateCsv(text, purchaseOrders, templates, products, activeRole, {
+      atRiskThresholdDays: config.atRiskThresholdDays,
+      delayedThresholdDays: config.delayedThresholdDays
+    });
     setPreviewResult(result);
     setSuccessMsg(null);
     // Reset to page 1 so a re-validated file never strands the user on an empty page.
@@ -124,7 +127,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
     runValidation(normalized);
   };
 
-  const isAuthorized = activeRole === 'Project Management' || activeRole === 'Sales / AE (Customer PO)';
+  const isAuthorized = activeRole === 'Project Management' || activeRole === 'Project Manager (PM Baseline)' || activeRole === 'Sales / AE (Customer PO)';
 
   const handleImport = () => {
     // `isProcessing` only disables the button on the next render, so a fast double click

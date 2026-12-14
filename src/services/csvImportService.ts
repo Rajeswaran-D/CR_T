@@ -28,8 +28,8 @@ export const STANDARD_STAGES_IMPORT_MAP = [
   { stage: 3, key: 'pm_baseline', name: '3. Baseline Review & Planning', colHeader: 'S3_PMBaseline_Actual', defaultDays: 3 },
   { stage: 4, key: 'bom_release', name: '4. BOM Release', colHeader: 'S4_BOMRelease_Actual', defaultDays: 4 },
   { stage: 5, key: 'wo_release', name: '5. Work Order Release', colHeader: 'S5_WORelease_Actual', defaultDays: 2 },
-  { stage: 6, key: 'sub_supplier_po', name: '6. Sub-Supplier PO', colHeader: 'S6_SubSupplierPO_Actual', defaultDays: 3 },
-  { stage: 7, key: 'material_receipt', name: '7. Material Receipt (GRN)', colHeader: 'S7_MaterialReceipt_Actual', defaultDays: 14 },
+  { stage: 6, key: 'sub_supplier_po', name: '6. Sub-Supplier PO', colHeader: 'S6_SubSupplierPO_Actual', defaultDays: 14 },
+  { stage: 7, key: 'material_receipt', name: '7. Material Receipt (GRN)', colHeader: 'S7_MaterialReceipt_Actual', defaultDays: 3 },
   { stage: 8, key: 'machining', name: '8. Machining', colHeader: 'S8_Machining_Actual', defaultDays: 14 },
   { stage: 9, key: 'assembly', name: '9. Assembly', colHeader: 'S9_Assembly_Actual', defaultDays: 5 },
   { stage: 10, key: 'fg', name: '10. FG', colHeader: 'S10_FG_Actual', defaultDays: 2 },
@@ -1020,7 +1020,8 @@ export function parseAndValidateCsv(
   existingPOs: PurchaseOrder[],
   templates: CategoryTemplate[],
   products: ProductMasterItem[],
-  activeRole: string = 'Project Management'
+  activeRole: string = 'Project Management',
+  thresholds?: { atRiskThresholdDays?: number; delayedThresholdDays?: number }
 ): ImportPreviewResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -1159,10 +1160,10 @@ export function parseAndValidateCsv(
     'Order Status', 'OrderStatus', 'PO Status', 'Status', 'Current Status', 'Stage Status', 'State'
   ]);
 
-  // Stage 7 Raw Material Specific Column Indices
-  const matOrderDateIdx = getColIdx(['S7_MaterialOrderDate', 'S7_MaterialOrderedDate', 'S7_MaterialOrder_Actual', 'Material Order Date', 'Material Ordered Date', 'S7_OrderDate']);
-  const matExpectedDateIdx = getColIdx(['S7_MaterialExpectedDate', 'S7_MaterialExpected_Actual', 'Material Expected Date', 'Material Delivery Date', 'S7_ExpectedDate']);
-  const matInspectionIdx = getColIdx(['S7_InspectionResult', 'Inspection Result', 'Incoming Inspection', 'S7_Inspection']);
+  // Stage 6 / Legacy Stage 7 Raw Material Specific Column Indices
+  const matOrderDateIdx = getColIdx(['S6_MaterialOrderDate', 'S6_MaterialOrderedDate', 'S6_MaterialOrder_Actual', 'S7_MaterialOrderDate', 'S7_MaterialOrderedDate', 'S7_MaterialOrder_Actual', 'Material Order Date', 'Material Ordered Date', 'S6_OrderDate', 'S7_OrderDate']);
+  const matExpectedDateIdx = getColIdx(['S6_MaterialExpectedDate', 'S6_MaterialExpected_Actual', 'S7_MaterialExpectedDate', 'S7_MaterialExpected_Actual', 'Material Expected Date', 'Material Delivery Date', 'S6_ExpectedDate', 'S7_ExpectedDate']);
+  const matInspectionIdx = getColIdx(['S6_InspectionResult', 'S7_InspectionResult', 'Inspection Result', 'Incoming Inspection', 'S6_Inspection', 'S7_Inspection']);
   const remarksIdx = getColIdx(['Remarks', 'Remark', 'Delay Reason', 'Notes', 'Work Notes', 'Comments', 'delay_reason']);
 
   // Columns already claimed by a non-stage field, so a fuzzy stage alias can never
@@ -1758,7 +1759,7 @@ export function parseAndValidateCsv(
           // Use explicit actual date from Excel when present; otherwise use inferred or planned date.
           const effectiveActualEnd = explicitActualEnd || actualEnd || effectivePlannedEnd;
           const actualStart = actualEnd
-            ? ((m.key === 'material_receipt' && effectiveMatOrderDate)
+            ? ((m.key === 'sub_supplier_po' && effectiveMatOrderDate)
               ? effectiveMatOrderDate
               : (runningChainDate <= effectiveActualEnd ? runningChainDate : effectiveActualEnd))
             : baselineStart;
@@ -1790,21 +1791,22 @@ export function parseAndValidateCsv(
           // Update running cumulative delay for downstream milestones
           runningCumulativeDelay = Math.max(0, varianceDays);
 
+          const isCorbStage = m.key === 'corb_release';
           return {
             ...m,
-            committedBaselineStartDate: baselineStart,
-            committedBaselineEndDate: effectivePlannedEnd,
-            currentBaselineEndDate: revisedTargetEnd,
-            committedDurationDays: baselineDuration,
-            actualStartDate: actualStart,
+            committedBaselineStartDate: isCorbStage ? '' : baselineStart,
+            committedBaselineEndDate: isCorbStage ? '' : effectivePlannedEnd,
+            currentBaselineEndDate: isCorbStage ? '' : revisedTargetEnd,
+            committedDurationDays: isCorbStage ? 0 : baselineDuration,
+            actualStartDate: isCorbStage ? undefined : actualStart,
             actualEndDate: effectiveActualEnd,
-            forecastStartDate: actualStart,
-            forecastEndDate: effectiveActualEnd || effectivePlannedEnd,
+            forecastStartDate: isCorbStage ? '' : actualStart,
+            forecastEndDate: effectiveActualEnd || (isCorbStage ? '' : effectivePlannedEnd),
             status: 'Completed' as MilestoneStatus,
             completionPct: 100,
-            varianceDays,
-            delayReason,
-            delayCategory,
+            varianceDays: isCorbStage ? 0 : varianceDays,
+            delayReason: isCorbStage ? undefined : delayReason,
+            delayCategory: isCorbStage ? undefined : delayCategory,
             docRef: m.key === 'po_from_customer'
               ? 'PO-INTAKE'
               : (isExplicit ? 'LEGACY-IMPORT' : (actualEnd ? 'AUTO-INFERRED' : 'AUTO-BRIDGED'))
@@ -1812,10 +1814,10 @@ export function parseAndValidateCsv(
         } else if (isActiveStage) {
           // Active milestone (ready to start or in-progress)
           const hasExplicitActualStart = Boolean(rawLine.stageActualDates[m.key]);
-          const stageStart = (m.key === 'material_receipt' && effectiveMatOrderDate)
+          const stageStart = (m.key === 'sub_supplier_po' && effectiveMatOrderDate)
             ? effectiveMatOrderDate
             : (hasExplicitActualStart ? rawLine.stageActualDates[m.key] : (runningChainDate > revisedTargetStart ? runningChainDate : revisedTargetStart));
-          const stageForecastEnd = (m.key === 'material_receipt' && effectiveMatExpectedDate)
+          const stageForecastEnd = (m.key === 'sub_supplier_po' && effectiveMatExpectedDate)
             ? effectiveMatExpectedDate
             : addDays(stageStart, baselineDuration - 1);
           runningChainDate = addDays(stageForecastEnd, 1);
@@ -1887,13 +1889,13 @@ export function parseAndValidateCsv(
         }
       });
 
-      // Ensure lineMaterials critical-path expectedDate aligns with Stage 7's revised target date
-      const s7Configured = configuredMilestones.find(m => m.key === 'material_receipt');
-      if (s7Configured) {
+      // Ensure lineMaterials critical-path expectedDate aligns with Stage 6 (sub_supplier_po) target date
+      const s6Configured = configuredMilestones.find(m => m.key === 'sub_supplier_po');
+      if (s6Configured) {
         lineMaterials = lineMaterials.map(m => ({
           ...m,
-          leadTimeDays: s7Configured.committedDurationDays || m.leadTimeDays,
-          expectedDate: rawLine.matExpectedDate || s7Configured.currentBaselineEndDate || m.expectedDate
+          leadTimeDays: s6Configured.committedDurationDays || m.leadTimeDays,
+          expectedDate: rawLine.matExpectedDate || s6Configured.currentBaselineEndDate || m.expectedDate
         }));
       }
 
@@ -1911,13 +1913,20 @@ export function parseAndValidateCsv(
       };
 
       // Run calculation engine to normalize and recalculate all dates & variances
-      const recalculated = recalculateProductLine(rawProductLine, todayStr);
+      const recalculated = recalculateProductLine(
+        rawProductLine,
+        todayStr,
+        thresholds?.atRiskThresholdDays ?? 3,
+        thresholds?.delayedThresholdDays ?? 7
+      );
       return {
         ...recalculated,
         materials: lineMaterials,
         milestones: recalculated.milestones.map((ms, idx) => ({
           ...ms,
-          currentBaselineEndDate: configuredMilestones[idx]?.currentBaselineEndDate || ms.currentBaselineEndDate || ms.committedBaselineEndDate
+          currentBaselineEndDate: ms.key === 'corb_release'
+            ? ''
+            : (configuredMilestones[idx]?.currentBaselineEndDate || ms.currentBaselineEndDate || ms.committedBaselineEndDate)
         }))
       };
     });
@@ -1955,14 +1964,12 @@ export function parseAndValidateCsv(
       poStatus = 'In Progress';
     }
 
-    let finalActualDeliveryDate: string | undefined = undefined;
-    for (const l of productLines) {
+    const maxShippedDate = productLines.reduce((latest, l) => {
       const shipMs = l.milestones.find(m => m.stageOrder === 14 || m.key === 'shipment');
-      if (shipMs?.actualEndDate) {
-        finalActualDeliveryDate = shipMs.actualEndDate;
-        break;
-      }
-    }
+      const d = shipMs?.actualEndDate || '';
+      return d > latest ? d : latest;
+    }, '');
+    const finalActualDeliveryDate = allLinesCompleted ? (maxShippedDate || poDeliveryDate) : undefined;
 
     const newPO: PurchaseOrder = {
       id: poId,
