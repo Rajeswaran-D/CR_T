@@ -370,7 +370,9 @@ export const OrderProgressOverview: React.FC<OrderProgressOverviewProps> = ({
                         ? 'text-rose-300 bg-rose-500/20 border border-rose-500/30' 
                         : 'text-emerald-300 bg-emerald-500/20 border border-emerald-500/30'
                     }`}>
-                      {line.overallVarianceDays > 0 ? `+${line.overallVarianceDays}d Delay` : 'On track'}
+                      {line.overallVarianceDays > 0
+                        ? `${line.overallVarianceIsProvisional ? 'Provisional ' : ''}+${line.overallVarianceDays}d Delay`
+                        : 'On track'}
                     </span>
                   </div>
                 </div>

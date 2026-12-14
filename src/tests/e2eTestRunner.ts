@@ -567,6 +567,7 @@ import {
   workbookToCsv,
   parsePastedTable,
   inferMissingActualDates,
+  parseDurationDays,
   STANDARD_STAGES_IMPORT_MAP
 } from '../services/csvImportService.ts';
 
@@ -585,7 +586,21 @@ assert(generatedCsv.includes('S7_InspectionResult'), 'CSV template includes S7_I
   );
   assert(inferred['stage-b'] === '2026-01-04', `Missing stage uses duration-weighted previous/next dates (got ${inferred['stage-b']})`);
   assert(inferred['stage-c'] === '2026-01-10', `Second missing stage remains before next explicit date (got ${inferred['stage-c']})`);
+
+  const forwardBridged = inferMissingActualDates(
+    ['stage-a', 'stage-b', 'stage-c'],
+    ['2026-01-01', undefined, undefined],
+    2,
+    [1, 2, 4]
+  );
+  assert(forwardBridged['stage-b'] === '2026-01-03', `Missing completed stage is bridged from the previous actual using its duration (got ${forwardBridged['stage-b']})`);
+  assert(forwardBridged['stage-c'] === '2026-01-07', `Following completed stage continues the duration-weighted bridge (got ${forwardBridged['stage-c']})`);
 }
+
+assert(parseDurationDays('14 days') === 14, 'Lead-time parser reads day units');
+assert(parseDurationDays('2 weeks') === 14, 'Lead-time parser converts weeks to days');
+assert(parseDurationDays('0') === undefined, 'Lead-time parser rejects zero-day durations');
+assert(parseDurationDays('2026-09-29') === undefined, 'Lead-time parser does not mistake a date for a duration');
 
 const importResult = parseAndValidateCsv(generatedCsv, [], [], [], 'System Admin');
 assert(importResult.isValid === true, `Generated CSV template parses with valid status (errors: ${importResult.errors.join(', ')})`);
@@ -615,7 +630,7 @@ PRJ-901,Qatar Energy,PO-QE-991,DN100 High Pressure Control Valve,$150000,12,2026
 
 const book2Result = parseAndValidateCsv(book2CsvSample, [], [], [], 'System Admin');
 assert(book2Result.isValid === true, `2-tier Book2 tracker format parses with valid status (errors: ${book2Result.errors.join(', ')})`);
-assert(book2Result.warnings.length === 0, `2-tier Book2 tracker has 0 false date warnings (got ${book2Result.warnings.length})`);
+assert(book2Result.warnings.length === 0, `2-tier Book2 tracker has 0 false date warnings (got ${book2Result.warnings.length}: ${book2Result.warnings.join('; ')})`);
 assert(book2Result.previewPOs.length === 1, `2-tier Book2 parser extracts 1 PO (got ${book2Result.previewPOs.length})`);
 const qatarPO = book2Result.previewPOs[0];
 assert(qatarPO.poNumber === 'PO-QE-991', `Extracted correct PO NO from Book2 format (got ${qatarPO.poNumber})`);
@@ -647,6 +662,48 @@ assert(delayBomMs!.varianceDays === 6, `Delay calculation accurately evaluated +
 assert(delayBomMs!.delayCategory === 'Customer', `Delay category correctly identified as Customer for BOM (got ${delayBomMs?.delayCategory})`);
 assert(Boolean(delayBomMs!.delayReason?.includes('Customer delayed review of BOM spec') || delayBomMs!.delayReason?.includes('+6d')), `Delay reason preserved (got ${delayBomMs?.delayReason})`);
 assert(delayPO.productLines[0].overallVarianceDays >= 6, `Product line overall variance reflects milestone delay (got ${delayPO.productLines[0].overallVarianceDays})`);
+
+const explicitDelayCsv = `PO Number,Customer Name,Product Name,Customer PO Date,Contractual Delivery Date,S4_BOMRelease_Planned,S4_BOMRelease_Actual,S4_BOMRelease_Delay
+PO-EXPLICIT-DELAY,Petrofac,Gate Valve,2026-09-01,2026-12-15,2026-09-10,2026-09-10,5`;
+const explicitDelayPO = parseAndValidateCsv(explicitDelayCsv, [], [], []).previewPOs[0];
+const explicitDelayMilestone = explicitDelayPO.productLines[0].milestones.find(m => m.key === 'bom_release');
+assert(explicitDelayMilestone?.varianceDays === 5, `Explicit Excel delay survives recalculation when dates are equal (got ${explicitDelayMilestone?.varianceDays})`);
+
+const leadTimeCsv = `PO Number,Customer Name,Product Name,Customer PO Date,Contractual Delivery Date,S6_MaterialOrderDate,Lead Time for Inhouse process,Procurement lead time,Assembly Lead time
+PO-LEAD-TIME,Petrofac,Gate Valve,2026-01-01,2026-02-13,2026-01-10,14,21,7`;
+const leadTimeResult = parseAndValidateCsv(leadTimeCsv, [], [], []);
+const leadTimeLine = leadTimeResult.previewPOs[0].productLines[0];
+const materialReceipt = leadTimeLine.milestones.find(m => m.key === 'material_receipt');
+const assembly = leadTimeLine.milestones.find(m => m.key === 'assembly');
+const inhouseStages = leadTimeLine.milestones.filter(m => [8, 9, 10, 11, 12, 13, 14].includes(m.stageOrder));
+assert(leadTimeLine.materials[0].leadTimeDays === 21, `Procurement duration is imported as the critical material lead time (got ${leadTimeLine.materials[0].leadTimeDays})`);
+assert(leadTimeLine.materials[0].expectedDate === '2026-01-30', `Material expectation is calculated from order date and procurement lead time (got ${leadTimeLine.materials[0].expectedDate})`);
+assert(materialReceipt?.committedBaselineEndDate === '2026-01-30', `Material receipt baseline follows the procurement lead-time date (got ${materialReceipt?.committedBaselineEndDate})`);
+assert(assembly?.committedDurationDays === 7, `Assembly lead time is used as the Assembly stage duration (got ${assembly?.committedDurationDays})`);
+assert(inhouseStages.reduce((sum, milestone) => sum + milestone.committedDurationDays, 0) === 14, 'In-house lead time is distributed across machining through dispatch');
+assert(Boolean(assembly?.varianceIsProvisional), 'Variance against generated baseline is marked provisional');
+
+const conflictingMaterialPlanCsv = `PO Number,Customer Name,Product Name,Customer PO Date,Contractual Delivery Date,S6_MaterialOrderDate,S7_MaterialExpectedDate,S7_MaterialReceipt_Planned,Procurement lead time
+PO-MATERIAL-PLAN-CONFLICT,Petrofac,Gate Valve,2026-01-01,2026-03-01,2026-01-10,2026-01-20,2026-01-25,21`;
+const conflictingMaterialPlanResult = parseAndValidateCsv(conflictingMaterialPlanCsv, [], [], []);
+const conflictingMaterialLine = conflictingMaterialPlanResult.previewPOs[0].productLines[0];
+const conflictingMaterialStage = conflictingMaterialLine.milestones.find(m => m.key === 'material_receipt');
+assert(conflictingMaterialStage?.committedBaselineEndDate === '2026-01-25',
+  `Explicit material receipt plan is retained when stage chronology permits it (got ${conflictingMaterialStage?.committedBaselineEndDate})`);
+assert(Boolean(conflictingMaterialStage?.varianceIsProvisional),
+  'Material receipt variance is provisional when the explicit expected date conflicts with procurement lead time');
+assert(conflictingMaterialStage?.varianceDays === 5,
+  `Provisional material variance reflects the lead-time forecast against the explicit plan (got ${conflictingMaterialStage?.varianceDays})`);
+assert(conflictingMaterialPlanResult.warnings.some(warning => warning.includes('source planned date is retained')),
+  'Conflicting material date and procurement lead time are reported without silently changing the source plan');
+
+const conflictingPlanCsv = `PO Number,Customer Name,Product Name,Customer PO Date,Contractual Delivery Date,S1_CustomerPO_Planned,S1_CustomerPO_Actual,S3_PMBaseline_Planned
+PO-PLAN-CONFLICT,Petrofac,Gate Valve,2026-01-01,2026-03-01,2026-01-01,2026-01-01,2026-01-02`;
+const conflictingPlanResult = parseAndValidateCsv(conflictingPlanCsv, [], [], []);
+const conflictingBaseline = conflictingPlanResult.previewPOs[0].productLines[0].milestones.find(m => m.key === 'pm_baseline');
+assert(conflictingBaseline?.committedBaselineEndDate === '2026-01-03', `Chronological baseline clamp is retained by the importer (got ${conflictingBaseline?.committedBaselineEndDate})`);
+assert(Boolean(conflictingBaseline?.baselineIsEstimated), 'A corrected conflicting planned date is marked estimated');
+assert(conflictingPlanResult.warnings.some(warning => warning.includes('conflicts with the preceding stage sequence')), 'Conflicting explicit planned dates are reported for review');
 
 // TEST GROUP 12: High-Volume 500+ Orders Scalability & Performance Benchmark
 console.log('\n📋 GROUP 12: High-Volume 500+ Orders Scalability & Performance Benchmark');
@@ -1088,8 +1145,10 @@ console.log('\n📋 GROUP 12B: Bulk Import Parsing Fidelity');
   assert(po?.bookedAmount === 98000 && po.committedDeliveryDate === '2026-12-03',
     `Booked amount and promised date map to their correct fields (amount ${po?.bookedAmount}, delivery ${po?.committedDeliveryDate})`);
   assert(corb?.actualEndDate === '2026-10-07', `CORB Release Date maps to the CORB milestone (got ${corb?.actualEndDate})`);
-  assert(baseline?.actualEndDate === '2026-10-08',
-    `CORB Open Points Closure maps to the following baseline milestone (got ${baseline?.actualEndDate})`);
+  assert(baseline?.actualEndDate !== '2026-10-08' && baseline?.docRef === 'AUTO-INFERRED',
+    `CORB Open Points Closure is not misattributed as PM Baseline actual; missing stage is bridged from adjacent actual dates (got ${baseline?.actualEndDate}, ${baseline?.docRef})`);
+  assert(Boolean(baseline?.varianceIsProvisional),
+    'Variance derived from the bridged PM Baseline actual is marked provisional');
   assert(bom?.actualEndDate === '2026-10-22' && bom.committedBaselineEndDate === '2026-10-20',
     `BOM stage uses the BOM block, not Mini-BOM (actual ${bom?.actualEndDate}, planned ${bom?.committedBaselineEndDate})`);
   assert((res.info || []).some(note => note.includes('AUTO-BRIDGED')),
@@ -1329,9 +1388,9 @@ const prevDelayedMs: Milestone = {
   completionPct: 100
 };
 const shiftedDates = getMilestoneRevisedDates(onTrackMs, prevDelayedMs);
-assert(shiftedDates.revisedStart === '2026-10-09', `Revised start shifts to previous actual end date (got ${shiftedDates.revisedStart})`);
-assert(shiftedDates.revisedEnd === '2026-10-11', `Revised end maintains 2-day duration from shifted start (got ${shiftedDates.revisedEnd})`);
-assert(shiftedDates.shiftDays === 4, `Shift days evaluates to 4 days vs baseline start (got ${shiftedDates.shiftDays})`);
+assert(shiftedDates.revisedStart === '2026-10-10', `Revised start follows the previous stage's actual end (got ${shiftedDates.revisedStart})`);
+assert(shiftedDates.revisedEnd === '2026-10-12', `Revised end preserves the inclusive committed baseline span (got ${shiftedDates.revisedEnd})`);
+assert(shiftedDates.shiftDays === 5, `Shift days matches the baseline-to-revised start difference (got ${shiftedDates.shiftDays})`);
 assert(shiftedDates.isDelayed, 'Delayed status is true');
 
 // Test 3: Milestone with its own late actual start
@@ -1828,9 +1887,9 @@ assert(s8Revised.shiftDays === 13, `Stage 8 total shiftDays evaluates to +13d (g
 
 // Test 2: Downstream Stage 9 correctly inherits Stage 8's revised completion date
 const s9Revised = getMilestoneRevisedDates(mockStage9, mockStage8, '2026-10-22', '2027-01-15');
-assert(s9Revised.revisedStart === '2026-11-29', `Stage 9 revisedStart chains to Stage 8 delayed end 2026-11-29 (got ${s9Revised.revisedStart})`);
-assert(s9Revised.revisedEnd === '2026-12-03', `Stage 9 revisedEnd shifts by full cumulative delay to 2026-12-03 (got ${s9Revised.revisedEnd})`);
-assert(s9Revised.shiftDays === 13, `Stage 9 reflects full cumulative +13d shift from Stage 8 (got ${s9Revised.shiftDays})`);
+assert(s9Revised.revisedStart === '2026-11-30', `Stage 9 starts the day after Stage 8 delayed completion (got ${s9Revised.revisedStart})`);
+assert(s9Revised.revisedEnd === '2026-12-04', `Stage 9 revisedEnd preserves its inclusive baseline span (got ${s9Revised.revisedEnd})`);
+assert(s9Revised.shiftDays === 14, `Stage 9 shift matches the chained start date (got ${s9Revised.shiftDays})`);
 
 // Test 3: recalculateProductLine cascades active milestone delay to all subsequent milestones
 const cascadeTestLine: ProductLine = {
@@ -1853,7 +1912,7 @@ const recalcedS9 = recalcedCascadeLine.milestones.find(m => m.key === 'assembly'
 assert(recalcedS8.forecastEndDate === '2026-11-29', `recalculateProductLine preserves Stage 8 delayed forecastEnd 2026-11-29 (got ${recalcedS8.forecastEndDate})`);
 assert(recalcedS9.forecastStartDate === '2026-11-30', `recalculateProductLine cascades Stage 8 delayed end to Stage 9 forecastStart (got ${recalcedS9.forecastStartDate})`);
 assert(recalcedS9.forecastEndDate === '2026-12-04', `Stage 9 forecastEnd is 2026-12-04 (got ${recalcedS9.forecastEndDate})`);
-assert(recalcedS9.varianceDays === 13, `Stage 9 varianceDays accurately evaluates to +13d (got ${recalcedS9.varianceDays})`);
+assert(recalcedS9.varianceDays === 14, `Stage 9 varianceDays accurately evaluates to +14d (got ${recalcedS9.varianceDays})`);
 
 // ----------------------------------------------------------------------------
 // TEST GROUP 18: Material Receipt Completion & Unstarted Machining Delay Immunity
@@ -1952,7 +2011,7 @@ const orderLineGroup18: ProductLine = {
       name: '8. Machining & Fabrication',
       stageOrder: 8,
       defaultDurationDays: 14,
-      committedBaselineStartDate: '2026-11-10',
+      committedBaselineStartDate: '2026-11-11',
       committedBaselineEndDate: '2026-11-24',
       committedDurationDays: 14,
       forecastStartDate: '2026-11-10',

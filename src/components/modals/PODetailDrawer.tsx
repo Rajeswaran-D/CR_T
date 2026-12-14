@@ -480,7 +480,9 @@ export const PODetailDrawer: React.FC<PODetailDrawerProps> = ({
                             <td className="py-2.5 px-2 text-center font-mono font-bold">
                               <span className={`px-1.5 py-0.5 rounded text-[10px] ${isLineDelayed ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
                                 }`}>
-                                {isLineDelayed ? `+${line.overallVarianceDays || 0}d` : '0d'}
+                                {isLineDelayed
+                                  ? `${line.overallVarianceIsProvisional ? 'Provisional ' : ''}+${line.overallVarianceDays || 0}d`
+                                  : '0d'}
                               </span>
                             </td>
 
@@ -552,7 +554,9 @@ export const PODetailDrawer: React.FC<PODetailDrawerProps> = ({
                           ? 'bg-rose-50 text-rose-800 border-rose-300'
                           : 'bg-emerald-50 text-emerald-800 border-emerald-300'
                         }`}>
-                        Total Delay: {Math.max(0, ...po.productLines.map(l => l.overallVarianceDays || 0)) > 0 ? `+${Math.max(0, ...po.productLines.map(l => l.overallVarianceDays || 0))}d` : '0d (On Time)'}
+                        Total Delay: {Math.max(0, ...po.productLines.map(l => l.overallVarianceDays || 0)) > 0
+                          ? `${po.productLines.some(l => l.overallVarianceIsProvisional && (l.overallVarianceDays || 0) > 0) ? 'Provisional ' : ''}+${Math.max(0, ...po.productLines.map(l => l.overallVarianceDays || 0))}d`
+                          : '0d (On Time)'}
                       </span>
                       <span className="text-[10px] font-mono font-bold bg-cyan-50 text-cyan-800 border border-cyan-200 px-2.5 py-1 rounded-lg">
                         Master Baseline Synced
@@ -581,7 +585,7 @@ export const PODetailDrawer: React.FC<PODetailDrawerProps> = ({
                             <span>#{pIdx + 1} {line.productName}</span>
                             {isLineDelayed && (
                               <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded text-[9px] font-bold">
-                                +{line.overallVarianceDays || 0}d
+                                {line.overallVarianceIsProvisional ? 'Provisional ' : ''}+{line.overallVarianceDays || 0}d
                               </span>
                             )}
                           </button>

@@ -50,8 +50,8 @@ export const STANDARD_STAGES_IMPORT_MAP = [
 
 export const STAGE_ACTUAL_ALIASES: Record<number, string[]> = {
   1: ['Customer PO Date', 'Customer PO Actual', 'Customer PO Intake', 'PO Intake', 'PO Date', 'Order Date Actual', 'Order Date', 'Date'],
-  2: ['CORB Release Actual', 'CORB Actual', 'CORB Actual Date', 'CORB Release Date', 'CORB Release', 'CORB Open Points Closure', 'CORB Open Points', 'CORB', 'S2_CORB_Actual'],
-  3: ['PM Baseline Actual', 'PM Baseline Date', 'PM Baseline', 'Baseline Review & Planning', 'Baseline Review', 'Baseline Actual', 'Baseline Date', 'PM Baseline Schedule', 'CORB Open Points Closure', 'S3_PMBaseline_Actual', 'S2_PMBaseline_Actual'],
+  2: ['CORB Release Actual', 'CORB Actual', 'CORB Actual Date', 'CORB Release Date', 'CORB Release', 'CORB', 'S2_CORB_Actual'],
+  3: ['PM Baseline Actual', 'PM Baseline Date', 'PM Baseline', 'Baseline Review & Planning', 'Baseline Review', 'Baseline Actual', 'Baseline Date', 'PM Baseline Schedule', 'S3_PMBaseline_Actual', 'S2_PMBaseline_Actual'],
   4: ['BOM Release Actual', 'BOM Actual', 'BOM Release Date', 'BOM Release', 'BOM', 'Mini-BOM Actual', 'Mini-BOM Release Actual', 'Mini BOM Actual'],
   5: ['Work Order Release Actual', 'WO Release Actual', 'WO Actual', 'Work Order Release', 'WO Release Date', 'WO Release', 'Work Order', 'WO', 'PO - Long Leads Actual', 'Long Lead PO Actual', 'PO - Long Leads', 'Long Leads Actual'],
   // "PO" and "PO Date" are deliberately excluded: they are the customer-PO columns on
@@ -386,6 +386,35 @@ export function parseNumericDelay(raw: string | undefined | null): number | unde
     return isNaN(parsed) ? undefined : parsed;
   }
   return undefined;
+}
+
+export function parseDurationDays(raw: string | undefined | null): number | undefined {
+  if (!raw) return undefined;
+  const match = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(d|days?|w|weeks?)?$/i);
+  if (!match) return undefined;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value <= 0) return undefined;
+  const days = /^(w|weeks?)$/i.test(match[2] || '') ? value * 7 : value;
+  return Math.ceil(days);
+}
+
+function distributeDuration(totalDays: number, weights: number[]): number[] {
+  const total = Math.floor(totalDays);
+  if (!weights.length || total < weights.length) return [];
+
+  const remaining = total - weights.length;
+  const normalizedWeights = weights.map(weight => Math.max(1, weight));
+  const weightSum = normalizedWeights.reduce((sum, weight) => sum + weight, 0);
+  const allocations = normalizedWeights.map(weight => 1 + Math.floor((remaining * weight) / weightSum));
+  let unallocated = total - allocations.reduce((sum, days) => sum + days, 0);
+  const remainders = normalizedWeights
+    .map((weight, index) => ({ index, remainder: (remaining * weight) % weightSum }))
+    .sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+
+  for (let index = 0; index < unallocated; index++) {
+    allocations[remainders[index].index] += 1;
+  }
+  return allocations;
 }
 
 /**
@@ -964,6 +993,14 @@ export function inferMissingActualDates(
     }
   }
 
+  const lastExplicitIndex = explicitIndices[explicitIndices.length - 1];
+  if (lastExplicitIndex !== undefined) {
+    for (let index = lastExplicitIndex + 1; index <= completedThroughIndex; index++) {
+      if (resolved[index] || !resolved[index - 1]) continue;
+      resolved[index] = addDays(resolved[index - 1]!, Math.max(1, standardDurations[index] || 1));
+    }
+  }
+
   return resolved.reduce<Record<string, string>>((dates, date, index) => {
     if (date) dates[milestoneKeys[index]] = date;
     return dates;
@@ -1170,6 +1207,9 @@ export function parseAndValidateCsv(
   const matOrderDateIdx = getColIdx(['S6_MaterialOrderDate', 'S6_MaterialOrderedDate', 'S6_MaterialOrder_Actual', 'S7_MaterialOrderDate', 'S7_MaterialOrderedDate', 'S7_MaterialOrder_Actual', 'Material Order Date', 'Material Ordered Date', 'S6_OrderDate', 'S7_OrderDate']);
   const matExpectedDateIdx = getColIdx(['S6_MaterialExpectedDate', 'S6_MaterialExpected_Actual', 'S7_MaterialExpectedDate', 'S7_MaterialExpected_Actual', 'Material Expected Date', 'Material Delivery Date', 'S6_ExpectedDate', 'S7_ExpectedDate']);
   const matInspectionIdx = getColIdx(['S6_InspectionResult', 'S7_InspectionResult', 'Inspection Result', 'Incoming Inspection', 'S6_Inspection', 'S7_Inspection']);
+  const inhouseLeadTimeIdx = getColIdx(['Lead Time for Inhouse process', 'In-house Process Lead Time', 'Inhouse Process Lead Time']);
+  const procurementLeadTimeIdx = getColIdx(['Procurement lead time', 'Procurement Lead Time Days', 'Procurement Duration']);
+  const assemblyLeadTimeIdx = getColIdx(['Assembly Lead time', 'Assembly Lead Time Days', 'Assembly Duration']);
   const remarksIdx = getColIdx(['Remarks', 'Remark', 'Delay Reason', 'Notes', 'Work Notes', 'Comments', 'delay_reason']);
 
   // Columns already claimed by a non-stage field, so a fuzzy stage alias can never
@@ -1177,7 +1217,8 @@ export function parseAndValidateCsv(
   const reservedCols = new Set<number>();
   [poNumIdx, custNameIdx, poRefIdx, poDateIdx, delDateIdx, bookedAmtIdx, prodNameIdx,
    categoryIdx, designTypeIdx, qtyIdx, statusIdx, matOrderDateIdx, matExpectedDateIdx,
-   matInspectionIdx, remarksIdx].forEach(idx => { if (idx >= 0) reservedCols.add(idx); });
+   matInspectionIdx, inhouseLeadTimeIdx, procurementLeadTimeIdx, assemblyLeadTimeIdx,
+   remarksIdx].forEach(idx => { if (idx >= 0) reservedCols.add(idx); });
 
   /**
    * Resolves a stage column by candidate alias, in priority order.
@@ -1348,6 +1389,9 @@ export function parseAndValidateCsv(
     stageDelays: Record<string, number>; // stageKey -> delay in days
     matOrderDate?: string;
     matExpectedDate?: string;
+    inhouseLeadTimeDays?: number;
+    procurementLeadTimeDays?: number;
+    assemblyLeadTimeDays?: number;
     matReceivedDate?: string;
     inspectionResult?: 'Passed' | 'Rejected' | 'Pending';
     remarks?: string;
@@ -1421,6 +1465,19 @@ export function parseAndValidateCsv(
     const rawMatExpectedDate = cellAt(matExpectedDateIdx).trim();
     const matExpectedDate = normalizeCsvDate(rawMatExpectedDate);
     const rawInspection = cellAt(matInspectionIdx).trim();
+    const parseDurationCell = (index: number, label: string): number | undefined => {
+      const raw = cellAt(index).trim();
+      if (!raw) return undefined;
+      if (normalizeCsvDate(raw)) return undefined;
+      const days = parseDurationDays(raw);
+      if (days === undefined) {
+        rowWarnings.push(`Row #${rowNum}: ${label} "${raw}" is not a valid positive duration; it was ignored.`);
+      }
+      return days;
+    };
+    const inhouseLeadTimeDays = parseDurationCell(inhouseLeadTimeIdx, 'Lead Time for Inhouse process');
+    const procurementLeadTimeDays = parseDurationCell(procurementLeadTimeIdx, 'Procurement lead time');
+    const assemblyLeadTimeDays = parseDurationCell(assemblyLeadTimeIdx, 'Assembly Lead time');
     // Unrecognised text must NOT be treated as a passed quality gate.
     const parsedInspection: 'Passed' | 'Rejected' | 'Pending' =
       /^pass/i.test(rawInspection) ? 'Passed' :
@@ -1651,6 +1708,9 @@ export function parseAndValidateCsv(
         stageDelays,
         matOrderDate: matOrderDate || undefined,
         matExpectedDate: matExpectedDate || undefined,
+        inhouseLeadTimeDays,
+        procurementLeadTimeDays,
+        assemblyLeadTimeDays,
         matReceivedDate: stageActualDates['material_receipt'] || undefined,
         inspectionResult: rawInspection ? parsedInspection : (stageActualDates['material_receipt'] ? 'Passed' : 'Pending'),
         remarks: rawRemarks || undefined,
@@ -1663,6 +1723,9 @@ export function parseAndValidateCsv(
 
   // Convert raw PO Groups into full typed PurchaseOrder[]
   const previewPOs: PurchaseOrder[] = [];
+  let estimatedBaselineDateCount = 0;
+  let adjustedPlannedDateCount = 0;
+  let conflictingDurationCount = 0;
 
   poGroups.forEach(group => {
     // The map key is a normalized (lower-cased) lookup key; the display PO number must
@@ -1696,9 +1759,26 @@ export function parseAndValidateCsv(
       const defaultLeadTime = isNew ? 30 : 14;
 
       const effectiveMatOrderDate = rawLine.matOrderDate || rawLine.stageActualDates['sub_supplier_po'] || rawLine.stageActualDates['wo_release'];
-      const effectiveMatExpectedDate = rawLine.matExpectedDate || (effectiveMatOrderDate ? addDays(effectiveMatOrderDate, Math.max(0, defaultLeadTime - 1)) : undefined);
+      const criticalMaterialLeadTime = lineMaterials.find(material => material.isCriticalPath)?.leadTimeDays || defaultLeadTime;
+      const effectiveProcurementLeadTime = rawLine.procurementLeadTimeDays || criticalMaterialLeadTime;
+      const sourceMaterialExpectedDate = rawLine.matExpectedDate || rawLine.stagePlannedDates['material_receipt'];
+      const minimumMaterialExpectedDate = effectiveMatOrderDate
+        ? addDays(effectiveMatOrderDate, Math.max(0, effectiveProcurementLeadTime - 1))
+        : undefined;
+      const materialLeadTimeConflict = Boolean(
+        sourceMaterialExpectedDate
+        && minimumMaterialExpectedDate
+        && sourceMaterialExpectedDate < minimumMaterialExpectedDate
+      );
+      const effectiveMatExpectedDate = sourceMaterialExpectedDate && minimumMaterialExpectedDate
+        ? (sourceMaterialExpectedDate < minimumMaterialExpectedDate ? minimumMaterialExpectedDate : sourceMaterialExpectedDate)
+        : (sourceMaterialExpectedDate || minimumMaterialExpectedDate);
       const effectiveMatReceivedDate = rawLine.stageActualDates['material_receipt'] || rawLine.matReceivedDate;
       const effectiveInspectionResult = rawLine.inspectionResult || (effectiveMatReceivedDate ? 'Passed' : 'Pending');
+
+      if (materialLeadTimeConflict) {
+        warnings.push(`Row #${rawLine.rowIndex}: Excel material expected date ${sourceMaterialExpectedDate} conflicts with the ${effectiveProcurementLeadTime}-day procurement lead time (expected no earlier than ${minimumMaterialExpectedDate}); the source planned date is retained unless stage ordering requires adjustment, and related variance is provisional.`);
+      }
 
       if (lineMaterials.length === 0) {
         lineMaterials = [
@@ -1709,7 +1789,7 @@ export function parseAndValidateCsv(
             qty: rawLine.qty || 1,
             unit: 'Pcs',
             supplierName: isNew ? 'Specialty Forgings Inc.' : 'Sandvik Precision Castings',
-            leadTimeDays: defaultLeadTime,
+            leadTimeDays: effectiveProcurementLeadTime,
             isCriticalPath: true,
             orderedDate: effectiveMatOrderDate,
             expectedDate: effectiveMatExpectedDate,
@@ -1721,7 +1801,12 @@ export function parseAndValidateCsv(
         lineMaterials = lineMaterials.map(m => ({
           ...m,
           orderedDate: m.orderedDate || effectiveMatOrderDate,
-          expectedDate: m.expectedDate || effectiveMatExpectedDate || (effectiveMatOrderDate ? addDays(effectiveMatOrderDate, Math.max(0, (m.leadTimeDays || defaultLeadTime) - 1)) : undefined),
+          leadTimeDays: m.isCriticalPath && rawLine.procurementLeadTimeDays
+            ? rawLine.procurementLeadTimeDays
+            : m.leadTimeDays,
+          expectedDate: m.isCriticalPath
+            ? (effectiveMatExpectedDate || m.expectedDate || (effectiveMatOrderDate ? addDays(effectiveMatOrderDate, Math.max(0, (m.leadTimeDays || defaultLeadTime) - 1)) : undefined))
+            : (m.expectedDate || effectiveMatExpectedDate || (effectiveMatOrderDate ? addDays(effectiveMatOrderDate, Math.max(0, (m.leadTimeDays || defaultLeadTime) - 1)) : undefined)),
           receivedDate: m.receivedDate || (m.isCriticalPath ? effectiveMatReceivedDate : undefined),
           inspectionResult: m.inspectionResult || (effectiveMatReceivedDate ? 'Passed' : m.inspectionResult || 'Pending')
         }));
@@ -1737,19 +1822,67 @@ export function parseAndValidateCsv(
         targetEndDate: group.deliveryDate
       });
 
-      // Extract explicit planned ends for all 14 stages from Excel (if provided)
-      const explicitPlannedEnds = baseMilestones.map(m => rawLine.stagePlannedDates[m.key]);
       const milestoneKeys = baseMilestones.map(m => m.key);
-      const standardDurations = baseMilestones.map(m => m.committedDurationDays || 1);
+      const standardDurations = baseMilestones.map(m => Math.max(1, m.committedDurationDays || 1));
+      const materialReceiptIndex = milestoneKeys.indexOf('material_receipt');
+      const assemblyIndex = milestoneKeys.indexOf('assembly');
+      if (rawLine.procurementLeadTimeDays && materialReceiptIndex >= 0) {
+        standardDurations[materialReceiptIndex] = rawLine.procurementLeadTimeDays;
+      }
+      if (rawLine.assemblyLeadTimeDays && assemblyIndex >= 0) {
+        standardDurations[assemblyIndex] = rawLine.assemblyLeadTimeDays;
+      }
+
+      const inhouseStageKeys = ['machining', 'assembly', 'fg', 'customer_inspection', 'painting', 'trn', 'shipment'];
+      const inhouseIndices = milestoneKeys
+        .map((key, index) => inhouseStageKeys.includes(key) ? index : -1)
+        .filter(index => index >= 0);
+      if (rawLine.inhouseLeadTimeDays && inhouseIndices.length > 0) {
+        const fixedAssemblyDays = rawLine.assemblyLeadTimeDays || 0;
+        const nonAssemblyIndices = inhouseIndices.filter(index => milestoneKeys[index] !== 'assembly');
+        const allocationIndices = fixedAssemblyDays ? nonAssemblyIndices : inhouseIndices;
+        const allocationTotal = fixedAssemblyDays
+          ? rawLine.inhouseLeadTimeDays - fixedAssemblyDays
+          : rawLine.inhouseLeadTimeDays;
+        const allocations = distributeDuration(
+          allocationTotal,
+          allocationIndices.map(index => standardDurations[index])
+        );
+        if (allocations.length !== allocationIndices.length) {
+          warnings.push(`Row #${rawLine.rowIndex}: Lead Time for Inhouse process (${rawLine.inhouseLeadTimeDays} days) cannot fit the configured minimum stage durations; any explicit Assembly lead time was retained and other in-house stages use configured durations.`);
+        } else {
+          allocationIndices.forEach((index, allocationIndex) => {
+            standardDurations[index] = allocations[allocationIndex];
+          });
+        }
+      }
+
+      const plannedAnchors = baseMilestones.map(m =>
+        m.key === 'material_receipt'
+          ? (rawLine.stagePlannedDates[m.key] || sourceMaterialExpectedDate || effectiveMatExpectedDate)
+          : rawLine.stagePlannedDates[m.key]
+      );
 
       // Compute strictly monotonic, gapless, valid baseline schedule respecting all Excel planned dates
       const alignedBaselines = computeAlignedBaselineDates(
         effectivePoDate,
         group.deliveryDate,
         milestoneKeys,
-        explicitPlannedEnds,
+        plannedAnchors,
         standardDurations
       );
+      const materialReceiptStageIndex = milestoneKeys.indexOf('material_receipt');
+      const shipmentIndex = milestoneKeys.indexOf('shipment');
+      const availableInhouseDays = materialReceiptStageIndex >= 0 && shipmentIndex > materialReceiptStageIndex
+        ? getDaysDifference(alignedBaselines[materialReceiptStageIndex].end, alignedBaselines[shipmentIndex].end)
+        : undefined;
+      const inhouseDurationConflict = rawLine.inhouseLeadTimeDays !== undefined
+        && availableInhouseDays !== undefined
+        && availableInhouseDays < rawLine.inhouseLeadTimeDays;
+      if (inhouseDurationConflict) {
+        conflictingDurationCount++;
+        warnings.push(`Row #${rawLine.rowIndex}: Explicit in-house stage dates span ${availableInhouseDays} days, shorter than the ${rawLine.inhouseLeadTimeDays}-day in-house lead time; explicit dates were retained and related variances are provisional.`);
+      }
 
       // Determine the highest milestone index that has an explicit actual completion date
       let maxCompletedIndex = -1;
@@ -1769,6 +1902,10 @@ export function parseAndValidateCsv(
         maxCompletedIndex,
         standardDurations
       );
+      const lastExplicitActualIndex = baseMilestones.reduce(
+        (lastIndex, milestone, index) => rawLine.stageActualDates[milestone.key] ? index : lastIndex,
+        -1
+      );
 
       // Apply historical completion dates, bridge omitted stages, and activate the real live stage
       let runningChainDate = effectivePoDate;
@@ -1780,14 +1917,42 @@ export function parseAndValidateCsv(
         const excelDelay = rawLine.stageDelays[m.key];
         const isCompleted = mIdx <= maxCompletedIndex;
         const isActiveStage = mIdx === maxCompletedIndex + 1;
-        if (!explicitActualEnd && actualEnd) inferredActualDateCount++;
+        if (!explicitActualEnd && actualEnd && mIdx > lastExplicitActualIndex && isCompleted) statusBridgedDateCount++;
+        else if (!explicitActualEnd && actualEnd) inferredActualDateCount++;
         else if (!explicitActualEnd && isCompleted) statusBridgedDateCount++;
 
         const alignedBase = alignedBaselines[mIdx];
-        const explicitPlannedEnd = rawLine.stagePlannedDates[m.key];
-        const effectivePlannedEnd = explicitPlannedEnd || alignedBase.end;
-        const baselineStart = alignedBase.start > effectivePlannedEnd ? effectivePlannedEnd : alignedBase.start;
-        const baselineDuration = Math.max(1, getDaysDifference(baselineStart, effectivePlannedEnd) + 1);
+        const sourcePlannedEnd = rawLine.stagePlannedDates[m.key]
+          || (m.key === 'material_receipt' ? rawLine.matExpectedDate : undefined)
+          || (m.key === 'shipment' ? group.deliveryDate : undefined);
+        const effectivePlannedEnd = alignedBase.end;
+        const baselineStart = alignedBase.start;
+        const baselineDuration = alignedBase.duration;
+        const baselineIsEstimated = m.key !== 'corb_release'
+          && (!sourcePlannedEnd || sourcePlannedEnd !== effectivePlannedEnd);
+        if (baselineIsEstimated) estimatedBaselineDateCount++;
+        if (sourcePlannedEnd && sourcePlannedEnd !== effectivePlannedEnd) {
+          adjustedPlannedDateCount++;
+          warnings.push(`Row #${rawLine.rowIndex}: ${m.name} planned date ${sourcePlannedEnd} conflicts with the preceding stage sequence; planning uses ${effectivePlannedEnd}.`);
+        }
+        const sourceDurationDays = m.key === 'material_receipt'
+          ? rawLine.procurementLeadTimeDays
+          : (m.key === 'assembly' ? rawLine.assemblyLeadTimeDays : undefined);
+        const stageDurationConflict = sourceDurationDays !== undefined
+          && baselineDuration < sourceDurationDays;
+        if (stageDurationConflict) {
+          conflictingDurationCount++;
+          warnings.push(`Row #${rawLine.rowIndex}: ${m.name} date anchors allow ${baselineDuration} days, shorter than the ${sourceDurationDays}-day lead time; explicit dates were retained and this variance is provisional.`);
+        }
+        const isStatusBridged = !explicitActualEnd
+          && isCompleted
+          && (mIdx > lastExplicitActualIndex || !actualEnd);
+        const isInhouseStage = ['machining', 'assembly', 'fg', 'customer_inspection', 'painting', 'trn', 'shipment'].includes(m.key);
+        const varianceIsProvisional = baselineIsEstimated
+          || stageDurationConflict
+          || (m.key === 'material_receipt' && materialLeadTimeConflict)
+          || (inhouseDurationConflict && isInhouseStage)
+          || (!explicitActualEnd && Boolean(actualEnd || isCompleted));
 
         // Calculate and preserve distinct revised target dates separate from actual entered dates
         const revisedTargetStart = addDays(baselineStart, runningCumulativeDelay);
@@ -1853,7 +2018,10 @@ export function parseAndValidateCsv(
             delayCategory: isCorbStage ? undefined : delayCategory,
             docRef: m.key === 'po_from_customer'
               ? 'PO-INTAKE'
-              : (isExplicit ? 'LEGACY-IMPORT' : (actualEnd ? 'AUTO-INFERRED' : 'AUTO-BRIDGED'))
+              : (isExplicit ? 'LEGACY-IMPORT' : (isStatusBridged ? 'AUTO-BRIDGED' : (actualEnd ? 'AUTO-INFERRED' : 'AUTO-BRIDGED'))),
+            baselineIsEstimated,
+            varianceIsProvisional,
+            sourceDelayDays: excelDelay
           };
         } else if (isActiveStage) {
           // Active milestone (ready to start or in-progress)
@@ -1861,7 +2029,7 @@ export function parseAndValidateCsv(
           const stageStart = (m.key === 'sub_supplier_po' && effectiveMatOrderDate)
             ? effectiveMatOrderDate
             : (hasExplicitActualStart ? rawLine.stageActualDates[m.key] : (runningChainDate > revisedTargetStart ? runningChainDate : revisedTargetStart));
-          const stageForecastEnd = (m.key === 'sub_supplier_po' && effectiveMatExpectedDate)
+          const stageForecastEnd = (m.key === 'material_receipt' && effectiveMatExpectedDate)
             ? effectiveMatExpectedDate
             : addDays(stageStart, baselineDuration - 1);
           runningChainDate = addDays(stageForecastEnd, 1);
@@ -1893,7 +2061,10 @@ export function parseAndValidateCsv(
             completionPct: 30,
             varianceDays,
             delayReason,
-            delayCategory
+            delayCategory,
+            baselineIsEstimated,
+            varianceIsProvisional,
+            sourceDelayDays: excelDelay
           };
         } else {
           // Future pending stages: STRICTLY NO actualStartDate!
@@ -1928,20 +2099,13 @@ export function parseAndValidateCsv(
             completionPct: 0,
             varianceDays,
             delayReason,
-            delayCategory
+            delayCategory,
+            baselineIsEstimated,
+            varianceIsProvisional,
+            sourceDelayDays: excelDelay
           };
         }
       });
-
-      // Ensure lineMaterials critical-path expectedDate aligns with Stage 6 (sub_supplier_po) target date
-      const s6Configured = configuredMilestones.find(m => m.key === 'sub_supplier_po');
-      if (s6Configured) {
-        lineMaterials = lineMaterials.map(m => ({
-          ...m,
-          leadTimeDays: s6Configured.committedDurationDays || m.leadTimeDays,
-          expectedDate: rawLine.matExpectedDate || s6Configured.currentBaselineEndDate || m.expectedDate
-        }));
-      }
 
       const rawProductLine: ProductLine = {
         id: lineId,
@@ -1965,7 +2129,7 @@ export function parseAndValidateCsv(
       );
       return {
         ...recalculated,
-        materials: lineMaterials,
+        materials: recalculated.materials,
         milestones: recalculated.milestones.map((ms, idx) => ({
           ...ms,
           currentBaselineEndDate: ms.key === 'corb_release'
@@ -2056,7 +2220,16 @@ export function parseAndValidateCsv(
     info.push(`${inferredActualDateCount} missing milestone actual date(s) were estimated between explicit actual dates using stage durations. They are marked AUTO-INFERRED.`);
   }
   if (statusBridgedDateCount > 0) {
-    info.push(`${statusBridgedDateCount} completed milestone(s) had no source actual date; their planned dates were used to bridge stage status. They are marked AUTO-BRIDGED.`);
+    info.push(`${statusBridgedDateCount} completed milestone(s) had no source actual date; dates were estimated forward from the last recorded completion using stage durations. They are marked AUTO-BRIDGED.`);
+  }
+  if (estimatedBaselineDateCount > 0) {
+    info.push(`${estimatedBaselineDateCount} milestone baseline date(s) were generated from the order schedule, lead times, and explicit date anchors. Variances using these baselines are marked provisional.`);
+  }
+  if (adjustedPlannedDateCount > 0) {
+    info.push(`${adjustedPlannedDateCount} explicit planned date(s) conflicted with the preceding stage sequence and were adjusted forward; see the import warnings for details.`);
+  }
+  if (conflictingDurationCount > 0) {
+    info.push(`${conflictingDurationCount} lead-time value(s) conflict with explicit planned dates. The source dates were retained and affected variances are marked provisional; review the import warnings.`);
   }
 
   return {

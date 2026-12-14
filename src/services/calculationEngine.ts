@@ -481,8 +481,8 @@ export function calculateMilestonesFromBOM(params: {
   const defaultBOMDurations: Record<string, number> = {
     bom_release: 4,
     wo_release: 2,
-    sub_supplier_po: rawMaterialLeadTime > 0 ? rawMaterialLeadTime : 14,
-    material_receipt: 3,
+    sub_supplier_po: 14,
+    material_receipt: rawMaterialLeadTime > 0 ? rawMaterialLeadTime : 3,
     machining: 14,
     assembly: 5,
     fg: 2,
@@ -516,7 +516,7 @@ export function calculateMilestonesFromBOM(params: {
     const tplDur = templateDurations && typeof templateDurations[key] === 'number' && templateDurations[key] > 0
       ? templateDurations[key]
       : (defaultBOMDurations[key] || 2);
-    if ((key === 'sub_supplier_po' || key === 'raw_material') && rawMaterialLeadTime > 0) {
+    if ((key === 'material_receipt' || key === 'raw_material') && rawMaterialLeadTime > 0) {
       return Math.max(tplDur, rawMaterialLeadTime);
     }
     return tplDur;
@@ -544,7 +544,7 @@ export function calculateMilestonesFromBOM(params: {
     if (totalTargetDays >= totalGovMinDays) {
       // Governance minimum days met for every stage; distribute remaining buffer proportionally
       const extraDays = totalTargetDays - totalGovMinDays;
-      const matIdx = BOM_STAGE_KEYS.indexOf('sub_supplier_po');
+      const matIdx = BOM_STAGE_KEYS.indexOf('material_receipt');
       const flexibleWeightSum = govMinDurations.reduce((sum, d, idx) => idx === matIdx ? sum : sum + d, 0);
       let allocatedExtra = 0;
       let flexSeen = 0;
@@ -562,7 +562,7 @@ export function calculateMilestonesFromBOM(params: {
         return minD + clampedAdd;
       });
     } else if (totalTargetDays >= BOM_STAGE_KEYS.length) {
-      const matIdx = BOM_STAGE_KEYS.indexOf('sub_supplier_po');
+      const matIdx = BOM_STAGE_KEYS.indexOf('material_receipt');
       const protectedMatDuration = (matIdx >= 0 && rawMaterialLeadTime > 0)
         ? rawMaterialLeadTime
         : 0;
@@ -811,7 +811,7 @@ export function recalculateProductLine(
     // A milestone always occupies at least one day, so its start can never equal
     // (or overtake) its own end.
     const duration = Math.max(1, ms.committedDurationDays || 1);
-    const isMaterialStage = ms.key === 'sub_supplier_po' || ms.key === 'raw_material';
+    const isMaterialStage = ms.key === 'material_receipt' || ms.key === 'raw_material';
     const startDelay = (ms.committedBaselineStartDate && forecastStart > ms.committedBaselineStartDate)
       ? getDaysDifference(ms.committedBaselineStartDate, forecastStart)
       : 0;
@@ -860,17 +860,26 @@ export function recalculateProductLine(
     let varianceDays: number;
 
     const prevMs = msIndex > 0 ? updatedMilestones[msIndex - 1] : undefined;
-    const inheritedDelay = prevMs ? Math.max(0, typeof prevMs.varianceDays === 'number' ? prevMs.varianceDays : 0) : 0;
+    const inheritedDelay = prevMs && !prevMs.varianceIsProvisional
+      ? Math.max(0, typeof prevMs.varianceDays === 'number' ? prevMs.varianceDays : 0)
+      : 0;
 
     if (isMaterialStage) {
+      const expectedArrival = criticalMat?.expectedDate;
       if (ms.actualEndDate) {
-        varianceDays = ms.committedBaselineEndDate
+        const actualVsBaseline = ms.committedBaselineEndDate
           ? getDaysDifference(ms.committedBaselineEndDate, ms.actualEndDate)
           : inheritedDelay;
+        varianceDays = !ms.varianceIsProvisional && expectedArrival && ms.actualEndDate <= expectedArrival
+          ? inheritedDelay
+          : Math.max(inheritedDelay, actualVsBaseline);
       } else {
-        varianceDays = ms.committedBaselineEndDate && forecastEnd
+        const forecastVsBaseline = ms.committedBaselineEndDate && forecastEnd
           ? getDaysDifference(ms.committedBaselineEndDate, forecastEnd)
           : inheritedDelay;
+        varianceDays = !ms.varianceIsProvisional && expectedArrival && forecastEnd <= expectedArrival
+          ? inheritedDelay
+          : Math.max(inheritedDelay, forecastVsBaseline);
       }
     } else {
       if (!ms.actualStartDate && !ms.actualEndDate && !hasInPrepSub) {
@@ -948,6 +957,26 @@ export function recalculateProductLine(
       status = allSubsDone ? 'In Progress' : 'Not Started';
     }
 
+    const sourceDelayDays = Math.max(0, ms.sourceDelayDays || 0);
+    if (ms.key !== 'corb_release' && sourceDelayDays > varianceDays) {
+      varianceDays = sourceDelayDays;
+      delayCategory = ms.delayCategory || delayCategory;
+      delayReason = ms.delayReason || `${ms.name} has an imported delay of +${sourceDelayDays}d`;
+      if (!ms.actualEndDate) {
+        status = varianceDays > delayedThreshold
+          ? 'Delayed'
+          : (varianceDays > atRiskThreshold ? 'At Risk' : (ms.actualStartDate || hasInPrepSub ? 'In Progress' : 'Not Started'));
+      }
+    }
+
+    const varianceIsProvisional = Boolean(
+      ms.varianceIsProvisional
+      || ms.baselineIsEstimated
+      || ms.docRef === 'AUTO-INFERRED'
+      || ms.docRef === 'AUTO-BRIDGED'
+      || (prevMs?.varianceIsProvisional && forecastStart > (ms.committedBaselineStartDate || forecastStart))
+    );
+
     currentForecastStart = forecastEnd;
 
     updatedMilestones.push({
@@ -955,6 +984,7 @@ export function recalculateProductLine(
       forecastStartDate: forecastStart,
       forecastEndDate: forecastEnd,
       varianceDays,
+      varianceIsProvisional,
       status,
       delayCategory,
       delayReason,
@@ -967,6 +997,7 @@ export function recalculateProductLine(
   const finalMilestone = updatedMilestones[updatedMilestones.length - 1];
   const finalVariance = finalMilestone ? finalMilestone.varianceDays : 0;
   const overallVarianceDays = Math.max(0, finalVariance);
+  const overallVarianceIsProvisional = Boolean(finalMilestone?.varianceIsProvisional);
 
   let lineStatus: MilestoneStatus = 'Not Started';
   const allCompleted = updatedMilestones.length > 0 && updatedMilestones.every(m => m.status === 'Completed');
@@ -987,6 +1018,7 @@ export function recalculateProductLine(
     ...healedLine,
     milestones: updatedMilestones,
     overallVarianceDays,
+    overallVarianceIsProvisional,
     status: lineStatus
   };
 }

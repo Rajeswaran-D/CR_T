@@ -114,6 +114,9 @@ export interface Milestone {
   forecastStartDate: string;
   forecastEndDate: string;
   varianceDays: number; // (Actual or Forecast End) - Committed Baseline End
+  baselineIsEstimated?: boolean;
+  varianceIsProvisional?: boolean;
+  sourceDelayDays?: number;
   status: MilestoneStatus;
   completionPct: number;
   approvalReference?: string;
@@ -234,6 +237,7 @@ export interface ProductLine {
   milestones: Milestone[];
   materials: MaterialItem[];
   overallVarianceDays: number;
+  overallVarianceIsProvisional?: boolean;
   status: MilestoneStatus;
   delayReason?: string;
 }

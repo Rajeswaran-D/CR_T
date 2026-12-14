@@ -1192,6 +1192,16 @@ export const MilestoneModuleView: React.FC<MilestoneModuleViewProps> = ({
                                     <div className="space-y-1 text-xs font-mono mt-1">
                                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600">
                                         <span>Planned Baseline: <strong className="text-slate-800">{linePlanStart} &rarr; {linePlanEnd}</strong> ({linePlanDuration}d planned)</span>
+                                        {milestone.baselineIsEstimated && (
+                                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded border bg-violet-50 text-violet-800 border-violet-200">
+                                            Estimated baseline
+                                          </span>
+                                        )}
+                                        {milestone.varianceIsProvisional && (
+                                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded border bg-amber-50 text-amber-800 border-amber-200">
+                                            Provisional variance
+                                          </span>
+                                        )}
                                         {lineShiftDays > 0 ? (
                                           <span className="text-[10px] font-bold px-1.5 py-0.2 rounded border bg-amber-50 text-amber-800 border-amber-200">
                                             {isNewDelayHere && prevVar > 0
