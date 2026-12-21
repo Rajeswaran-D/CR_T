@@ -752,14 +752,25 @@ export function workbookToCsv(
   if (!sheet || !sheet['!ref']) return '';
 
   const range = XLSX.utils.decode_range(sheet['!ref'] as string);
+  // Find actual populated row/col bounds so sheets with 1M formatted blank rows don't stall
+  let maxRow = range.s.r;
+  let maxCol = range.s.c;
+  for (const key of Object.keys(sheet)) {
+    if (key.startsWith('!')) continue;
+    const cell = sheet[key];
+    if (!cell || (cell.v === undefined && cell.w === undefined)) continue;
+    const decoded = XLSX.utils.decode_cell(key);
+    if (decoded.r > maxRow) maxRow = decoded.r;
+    if (decoded.c > maxCol) maxCol = decoded.c;
+  }
+
   const lines: string[] = [];
 
-  // Emit every row in the range, including blank ones, so that a row's index in the
-  // resulting CSV still equals its spreadsheet row number. Error messages such as
-  // "Row #12: Invalid Customer PO Date" then point at the row the user must fix.
-  for (let r = range.s.r; r <= range.e.r; r++) {
+  // Emit every row in the populated range, including blank ones, so that a row's index in the
+  // resulting CSV still equals its spreadsheet row number.
+  for (let r = range.s.r; r <= maxRow; r++) {
     const cells: string[] = [];
-    for (let c = range.s.c; c <= range.e.c; c++) {
+    for (let c = range.s.c; c <= maxCol; c++) {
       const address = XLSX.utils.encode_cell({ r, c });
       const cell = sheet[address] as any;
       cells.push(escapeCsvCell(cellToCsvText(cell)));
@@ -771,6 +782,124 @@ export function workbookToCsv(
   while (lines.length > 0 && lines[lines.length - 1].replace(/,/g, '').trim() === '') lines.pop();
 
   return lines.join('\r\n');
+}
+
+/**
+ * Parses and validates an entire multi-sheet Excel workbook (or a single named sheet).
+ * When selectedSheet is '__ALL__' (default), every non-empty worksheet is parsed
+ * independently (preserving per-sheet 1-tier/2-tier headers and row numbers) and
+ * combined into a single validated import batch.
+ */
+export function parseAndValidateWorkbook(
+  workbook: { SheetNames: string[]; Sheets: Record<string, any>; Workbook?: any },
+  existingPOs: PurchaseOrder[],
+  templates: CategoryTemplate[],
+  products: ProductMasterItem[],
+  activeRole: string = 'Project Management',
+  thresholds?: { atRiskThresholdDays?: number; delayedThresholdDays?: number },
+  selectedSheet: string = '__ALL__'
+): ImportPreviewResult {
+  const sheetNames = workbook.SheetNames || [];
+  if (sheetNames.length === 0) {
+    return {
+      isValid: false,
+      totalRows: 0,
+      totalPOs: 0,
+      totalProductLines: 0,
+      errors: ['The uploaded Excel workbook contains no worksheets.'],
+      warnings: [],
+      previewPOs: [],
+      previewRows: []
+    };
+  }
+
+  if (selectedSheet !== '__ALL__' && workbook.Sheets[selectedSheet]) {
+    const csv = workbookToCsv(workbook, selectedSheet);
+    return parseAndValidateCsv(csv, existingPOs, templates, products, activeRole, thresholds);
+  }
+
+  const nonEmptySheets = sheetNames
+    .map(name => ({ name, csv: workbookToCsv(workbook, name) }))
+    .filter(s => s.csv.trim().length > 0);
+
+  if (nonEmptySheets.length === 0) {
+    return {
+      isValid: false,
+      totalRows: 0,
+      totalPOs: 0,
+      totalProductLines: 0,
+      errors: ['All worksheets in the uploaded Excel workbook are empty.'],
+      warnings: [],
+      previewPOs: [],
+      previewRows: []
+    };
+  }
+
+  if (nonEmptySheets.length === 1) {
+    return parseAndValidateCsv(nonEmptySheets[0].csv, existingPOs, templates, products, activeRole, thresholds);
+  }
+
+  const allErrors: string[] = [];
+  const allWarnings: string[] = [];
+  const allInfo = new Set<string>();
+  const allPreviewPOs: PurchaseOrder[] = [];
+  const allPreviewRows: ImportPreviewResult['previewRows'] = [];
+  const seenPoNumbers = new Map<string, string>();
+  let totalRows = 0;
+  let totalProductLines = 0;
+  let validSheets = 0;
+
+  for (const sheet of nonEmptySheets) {
+    const res = parseAndValidateCsv(sheet.csv, existingPOs, templates, products, activeRole, thresholds);
+    // Skip non-order cover/summary tabs only when >= 3 required order headers are missing
+    // (so an order tab missing just 1 required column still surfaces its validation error).
+    const missingHeaderErrors = res.errors.filter(e => e.startsWith('Missing required column header:'));
+    const isNonOrderSummarySheet =
+      res.totalRows === 0 &&
+      missingHeaderErrors.length >= 3 &&
+      nonEmptySheets.length > 1;
+    if (isNonOrderSummarySheet) {
+      allInfo.add(`Skipped non-order worksheet "${sheet.name}" (missing Order Number / Customer headers).`);
+      continue;
+    }
+
+    validSheets++;
+    res.errors.forEach(e => allErrors.push(`[${sheet.name}] ${e}`));
+    res.warnings.forEach(w => allWarnings.push(`[${sheet.name}] ${w}`));
+    (res.info || []).forEach(i => allInfo.add(i));
+
+    totalRows += res.totalRows;
+    totalProductLines += res.totalProductLines;
+
+    for (const po of res.previewPOs) {
+      const key = po.poNumber.trim().toLowerCase();
+      const prevSheet = seenPoNumbers.get(key);
+      if (prevSheet) {
+        allErrors.push(`[${sheet.name}] Duplicate Order Number "${po.poNumber}" also appears in worksheet "${prevSheet}".`);
+      } else {
+        seenPoNumbers.set(key, sheet.name);
+        allPreviewPOs.push(po);
+      }
+    }
+
+    allPreviewRows.push(...res.previewRows);
+  }
+
+  if (validSheets === 0) {
+    allErrors.push('No worksheets in this workbook contain valid Order import columns.');
+  }
+
+  return {
+    isValid: allErrors.length === 0 && allPreviewPOs.length > 0,
+    totalRows,
+    totalPOs: allPreviewPOs.length,
+    totalProductLines,
+    errors: allErrors,
+    warnings: allWarnings,
+    info: Array.from(allInfo),
+    previewPOs: allPreviewPOs,
+    previewRows: allPreviewRows
+  };
 }
 
 /**

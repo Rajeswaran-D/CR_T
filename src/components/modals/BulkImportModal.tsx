@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext';
 import {
   downloadCsvTemplate,
   parseAndValidateCsv,
+  parseAndValidateWorkbook,
   workbookToCsv,
   parsePastedTable,
   isTabSeparated,
@@ -36,6 +37,8 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>('upload');
   const [csvText, setCsvText] = useState('');
   const [fileName, setFileName] = useState<string | null>(null);
+  const [loadedWorkbook, setLoadedWorkbook] = useState<any>(null);
+  const [selectedSheet, setSelectedSheet] = useState<string>('__ALL__');
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [previewResult, setPreviewResult] = useState<ImportPreviewResult | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -69,6 +72,24 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
     setCurrentPage(1);
   };
 
+  const runWorkbookValidation = (wb: any, sheetSelection: string) => {
+    const result = parseAndValidateWorkbook(
+      wb,
+      purchaseOrders,
+      templates,
+      products,
+      activeRole,
+      {
+        atRiskThresholdDays: config.atRiskThresholdDays,
+        delayedThresholdDays: config.delayedThresholdDays
+      },
+      sheetSelection
+    );
+    setPreviewResult(result);
+    setSuccessMsg(null);
+    setCurrentPage(1);
+  };
+
   const processUploadedFile = (file: File) => {
     setFileName(file.name);
     const isExcel = file.name.endsWith('.xlsx') || file.name.endsWith('.xls');
@@ -82,17 +103,18 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
             alert('Failed to parse Excel file: the workbook contains no worksheets.');
             return;
           }
-          // Preserves blank rows (so error messages cite the real spreadsheet row) and
-          // normalizes stored dates to ISO before the text parser ever sees them.
-          const text = workbookToCsv(wb as any);
-          setCsvText(text);
-          runValidation(text);
+          const initialSheet = wb.SheetNames.length > 1 ? '__ALL__' : wb.SheetNames[0];
+          setLoadedWorkbook(wb);
+          setSelectedSheet(initialSheet);
+          setCsvText(workbookToCsv(wb as any, wb.SheetNames[0]));
+          runWorkbookValidation(wb as any, initialSheet);
         } catch (err: any) {
           alert('Failed to parse Excel file: ' + (err.message || 'Unknown error'));
         }
       };
       reader.readAsArrayBuffer(file);
     } else {
+      setLoadedWorkbook(null);
       const reader = new FileReader();
       reader.onload = (event) => {
         const text = event.target?.result as string;
@@ -169,6 +191,8 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
   const handleReset = () => {
     setCsvText('');
     setFileName(null);
+    setLoadedWorkbook(null);
+    setSelectedSheet('__ALL__');
     setPreviewResult(null);
     setSuccessMsg(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -287,6 +311,44 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
           </div>
 
           {/* Input Area */}
+          {inputMode === 'upload' && loadedWorkbook && loadedWorkbook.SheetNames?.length > 1 && (
+            <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-bold text-emerald-950 uppercase tracking-wide mr-1">
+                Worksheets ({loadedWorkbook.SheetNames.length}):
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSheet('__ALL__');
+                  runWorkbookValidation(loadedWorkbook, '__ALL__');
+                }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all border ${
+                  selectedSheet === '__ALL__'
+                    ? 'bg-emerald-700 text-white border-emerald-800 shadow-2xs'
+                    : 'bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-100/70'
+                }`}
+              >
+                All Sheets ({loadedWorkbook.SheetNames.length})
+              </button>
+              {loadedWorkbook.SheetNames.map((name: string) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSheet(name);
+                    runWorkbookValidation(loadedWorkbook, name);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-all border ${
+                    selectedSheet === name
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
           {inputMode === 'upload' ? (
             <div
               onDragOver={(e) => e.preventDefault()}
