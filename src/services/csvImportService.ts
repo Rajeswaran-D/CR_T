@@ -439,7 +439,7 @@ export function applyStatusBridge(
 
   // Negated states ("not shipped", "unshipped", "not yet dispatched") describe work that
   // has NOT happened, so they must never advance the stage.
-  const isNegated = /\b(not|non|un|no|awaiting|pending\s+for)\b/.test(text) && !/\bpending\s+material\b/.test(text);
+  const isNegated = /\b(not|non|un|no|awaiting|pending\s+for)\b/.test(text) && !/\b(?:pending|awaiting)\s+(?:for\s+)?material\b/.test(text);
   const advance = (index: number) => (isNegated ? current : Math.max(current, index));
 
   const has = (pattern: RegExp) => pattern.test(text);
@@ -449,13 +449,15 @@ export function applyStatusBridge(
     // value is ambiguous and must not fill blank milestone modules.
     return isNegated ? current : maxIndex;
   }
-  if (has(/\bpacking\b|\bpacked\b/)) return advance(12);       // Stage 14 active
+  if (has(/\bpacking\b|\bpacked\b|\bready\s+for\s+(?:dispatch|shipment)\b/)) return advance(12);       // Stage 14 active
   if (has(/\b(irn|trn)\b|\b(inspection\s+release|test\s+report)\b/)) return advance(11);    // Stage 13 active
   if (has(/\bpainting\b|\bpainted\b/)) return advance(10);      // Stage 12 active
   if (has(/\binspection\b|\binspected\b/)) return advance(9);   // Stage 11 active
+  if (has(/\b(?:fg|finished\s+goods)\b/)) return advance(9);    // Stage 10 done, Stage 11 active
   if (has(/\bassembly\b|\bassembling\b/)) return advance(7);    // stages 0..7 done
   if (has(/\bmachining\b|\bmachined\b/)) return advance(6);     // stages 0..6 done
-  if (has(/\b(pending|awaiting)\s+material\b/)) return Math.max(current, 5);
+  if (has(/\bmaterials?\s+received\b/)) return advance(6);      // Stage 7 done, Stage 8 active
+  if (has(/\b(pending|awaiting)\s+(?:for\s+)?material\b/)) return Math.max(current, 5);
   return current;
 }
 
@@ -855,7 +857,7 @@ export function parseAndValidateWorkbook(
     // (so an order tab missing just 1 required column still surfaces its validation error).
     const missingHeaderErrors = res.errors.filter(e => e.startsWith('Missing required column header:'));
     const isNonOrderSummarySheet =
-      res.totalRows === 0 &&
+      res.previewPOs.length === 0 &&
       missingHeaderErrors.length >= 3 &&
       nonEmptySheets.length > 1;
     if (isNonOrderSummarySheet) {
