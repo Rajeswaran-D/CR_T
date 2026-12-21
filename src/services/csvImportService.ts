@@ -561,7 +561,7 @@ function escapeCsvCell(val: string): string {
  */
 export function generateCsvTemplate(): string {
   const headers = [
-    'PO Number',
+    'Order Number',
     'Customer Name',
     'Customer PO Ref',
     'Customer PO Date',
@@ -1152,7 +1152,7 @@ export function parseAndValidateCsv(
       totalProductLines: 0,
       errors: [
         is2TierHeader
-          ? 'No order rows found. The uploaded spreadsheet contains valid headers (Rows 1 & 2), but has no order rows filled in below Row 2. Please enter your order data (PO NO, Customer Name, Scope, PO Date, Promised Date) starting from Row 3 and re-upload.'
+          ? 'No order rows found. The uploaded spreadsheet contains valid headers (Rows 1 & 2), but has no order rows filled in below Row 2. Please enter your order data (Order Number, Customer Name, Scope, PO Date, Promised Date) starting from Row 3 and re-upload.'
           : 'The CSV must contain a header row and at least one data row.'
       ],
       warnings: [],
@@ -1179,12 +1179,12 @@ export function parseAndValidateCsv(
     return -1;
   };
 
-  // Header Indices
-  const poNumIdx = getColIdx(['PO Number', 'PONumber', 'po_number', 'PO_No', 'PO NO', 'Project No', 'Project Number', 'Order No', 'Order Number']);
+  // Header Indices (Order Number like DM24006L is the single primary order reference)
+  const poNumIdx = getColIdx(['Order Number', 'Order No', 'OrderNumber', 'order_number', 'Order #', 'Project No', 'Project Number', 'PO Number', 'PONumber', 'po_number', 'PO_No', 'PO NO']);
   const custNameIdx = getColIdx(['Customer Name', 'Customer', 'Client Name', 'Client']);
-  // "PO NO" is deliberately NOT an alias here: it is the PO-number column on every
-  // tracker layout, and aliasing it made customerPoRef echo the PO number back.
-  const poRefIdx = getColIdx(['Customer PO Ref', 'PO Reference', 'Customer Ref', 'PO Ref', 'Customer PO Number', 'Customer Order No']);
+  const rawPoRefIdx = getColIdx(['Customer PO Ref', 'PO Reference', 'Customer Ref', 'PO Ref', 'Customer PO Number', 'Customer Order No']);
+  const fallbackPoNoAsRefIdx = getColIdx(['PO NO', 'PO_No', 'PO Number']);
+  const poRefIdx = rawPoRefIdx !== -1 ? rawPoRefIdx : (fallbackPoNoAsRefIdx !== -1 && fallbackPoNoAsRefIdx !== poNumIdx ? fallbackPoNoAsRefIdx : -1);
   const poDateIdx = getColIdx(['Customer PO Date', 'PO Date', 'Order Date', 'Date']);
   const delDateIdx = getColIdx(['Contractual Delivery Date', 'Delivery Date', 'Target Delivery Date', 'Promised Date', 'COTD']);
   const bookedAmtIdx = getColIdx([
@@ -1325,7 +1325,7 @@ export function parseAndValidateCsv(
     };
   });
 
-  if (poNumIdx === -1) errors.push('Missing required column header: "PO Number" (or "PO NO" / "Project No")');
+  if (poNumIdx === -1) errors.push('Missing required column header: "Order Number" (or "Order No" / "Project No" / "PO Number")');
   if (custNameIdx === -1) errors.push('Missing required column header: "Customer Name"');
   if (poDateIdx === -1) errors.push('Missing required column header: "Customer PO Date" (or "PO Date")');
   if (delDateIdx === -1) errors.push('Missing required column header: "Contractual Delivery Date" (or "Promised Date" / "COTD")');
@@ -1488,7 +1488,7 @@ export function parseAndValidateCsv(
     const rawStatus = cellAt(statusIdx).trim();
 
     if (!poNumber) {
-      rowErrors.push(`Row #${rowNum}: Missing PO Number.`);
+      rowErrors.push(`Row #${rowNum}: Missing Order Number.`);
     }
 
     if (!customerName) {

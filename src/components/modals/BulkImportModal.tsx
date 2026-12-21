@@ -147,7 +147,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
     try {
       const res = importPurchaseOrders(previewResult.previewPOs, replaceExisting);
       if (res.success) {
-        setSuccessMsg(`Successfully imported ${res.count} purchase order(s) with ${lineCount} product line(s)!`);
+        setSuccessMsg(`Successfully imported ${res.count} order(s) with ${lineCount} product line(s)!`);
         setTimeout(() => {
           importInFlightRef.current = false;
           setIsProcessing(false);
@@ -233,7 +233,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
               <ShieldAlert className="w-10 h-10 text-amber-600 mx-auto" />
               <p className="font-bold text-sm">Bulk Import Restricted</p>
               <p className="text-xs text-amber-800">
-                Your current active role (<strong>{activeRole}</strong>) does not have authorization to import purchase orders. Only <strong>Sales / AE (Customer PO)</strong> or <strong>Project Management (Admin)</strong> can perform bulk imports.
+                Your current active role (<strong>{activeRole}</strong>) does not have authorization to import orders. Only <strong>Sales / AE (Customer PO)</strong> or <strong>Project Management (Admin)</strong> can perform bulk imports.
               </p>
             </div>
           )}
@@ -246,7 +246,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
                 <div className="space-y-1 text-blue-900">
                   <p className="font-semibold">How Bulk Import Works:</p>
                   <p className="text-blue-800 leading-relaxed">
-                    Provide <strong>PO Number, Customer, Tag/Line, Qty, Booked Amount</strong>, and fill out historical actual completion dates for stages (e.g. <code>S1_CustomerPO_Actual</code> through <code>S14_Shipment_Actual</code>). The engine automatically marks past stages as completed, activates the current milestone, and derives 14-stage baseline matrix schedules without disrupting ongoing system workflows.
+                    Provide <strong>Order Number, Customer, Tag/Line, Qty, Booked Amount</strong>, and fill out historical actual completion dates for stages (e.g. <code>S1_CustomerPO_Actual</code> through <code>S14_Shipment_Actual</code>). The engine automatically marks past stages as completed, activates the current milestone, and derives 14-stage baseline matrix schedules without disrupting ongoing system workflows.
                   </p>
                 </div>
               </div>
@@ -329,7 +329,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
                 rows={6}
                 value={csvText}
                 onChange={handlePasteChange}
-                placeholder="PO Number,Customer Name,Customer PO Ref,Customer PO Date,Contractual Delivery Date,Product Name,Design Type,Quantity,S1_CustomerPO_Actual,S2_PMBaseline_Actual..."
+                placeholder="Order Number,Customer Name,Customer PO Ref,Customer PO Date,Contractual Delivery Date,Product Name,Design Type,Quantity,S1_CustomerPO_Actual,S2_PMBaseline_Actual..."
                 className="w-full font-mono text-[11px] p-3 rounded-xl border border-slate-300 focus:outline-none focus:border-emerald-600 bg-slate-50"
               />
             </div>
@@ -455,7 +455,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
                   <table className="w-full text-left border-collapse text-[11px]">
                     <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 sticky top-0 z-10">
                       <tr>
-                        <th className="py-2 px-3">PO Number</th>
+                        <th className="py-2 px-3">Order Number</th>
                         <th className="py-2 px-3">Customer</th>
                         <th className="py-2 px-3">Line Item & Product</th>
                         <th className="py-2 px-3">Design Type</th>
@@ -576,7 +576,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClos
                   className="rounded text-emerald-600 focus:ring-emerald-500 h-4 w-4 border-slate-300 cursor-pointer"
                 />
                 <label htmlFor="replaceExisting" className="cursor-pointer select-none font-medium">
-                  Overwrite existing Purchase Orders if matching PO Number is found (uncheck to auto-append suffix)
+                  Overwrite existing orders if matching Order Number is found (uncheck to auto-append suffix)
                 </label>
               </div>
             </div>

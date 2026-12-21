@@ -42,7 +42,7 @@ export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({ isOpen, onCl
   const statusSummary = getPOManufacturingStatus(po);
 
   const presetReasons = [
-    'Customer cancelled Purchase Order',
+    'Customer cancelled Order',
     'Customer requested redesign with new PO',
     'Commercial / Credit term dispute',
     'Duplicate order entry in system',
@@ -81,7 +81,7 @@ export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({ isOpen, onCl
 
       const res = deletePurchaseOrder(po.id, decisionNotes.trim() || 'Direct Admin Deletion');
       if (!res.success) {
-        setErrorMessage(res.error || 'Failed to delete purchase order.');
+        setErrorMessage(res.error || 'Failed to delete order.');
       } else {
         onClose();
       }
@@ -92,7 +92,7 @@ export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({ isOpen, onCl
         decisionNotes: decisionNotes.trim() || 'Cancelled directly by Administrator'
       });
       if (!res.success) {
-        setErrorMessage(res.error || 'Failed to cancel purchase order.');
+        setErrorMessage(res.error || 'Failed to cancel order.');
       } else {
         onClose();
       }

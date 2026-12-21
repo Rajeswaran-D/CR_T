@@ -123,7 +123,7 @@ export const OrderProgressOverview: React.FC<OrderProgressOverviewProps> = ({
                 className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-900/40 border border-emerald-400/40 cursor-pointer animate-bounce transition-all"
               >
                 <CheckCircle2 className="w-4 h-4 text-white" />
-                Close Purchase Order Now
+                Close Order Now
               </button>
             )}
 

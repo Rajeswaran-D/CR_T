@@ -42,7 +42,7 @@ export const CloseOrderModal: React.FC<CloseOrderModalProps> = ({
     setError(null);
 
     if (!isAuthorized) {
-      setError(`Permission Denied: Only Project Manager (PM Baseline) or Project Management (Admin) can close purchase orders. Current role: ${activeRole}`);
+      setError(`Permission Denied: Only Project Manager (PM Baseline) or Project Management (Admin) can close orders. Current role: ${activeRole}`);
       return;
     }
 
@@ -53,7 +53,7 @@ export const CloseOrderModal: React.FC<CloseOrderModalProps> = ({
       if (onSuccess) onSuccess();
       onClose();
     } else {
-      setError(result.error || 'Failed to close purchase order.');
+      setError(result.error || 'Failed to close order.');
     }
   };
 
@@ -74,7 +74,7 @@ export const CloseOrderModal: React.FC<CloseOrderModalProps> = ({
             </div>
             <h2 className="text-lg font-black tracking-tight text-white flex items-center gap-2">
               <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-              Close Purchase Order: {currentPO.poNumber}
+              Close Order: {currentPO.poNumber}
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
               Customer: <strong className="text-white">{currentPO.customerName}</strong>
@@ -193,7 +193,7 @@ export const CloseOrderModal: React.FC<CloseOrderModalProps> = ({
             <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-[11px] text-amber-900 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                <strong>Role Restriction:</strong> Only <strong>Project Manager (PM Baseline)</strong> or <strong>Project Management (Admin)</strong> can formally sign off and close completed purchase orders.
+                <strong>Role Restriction:</strong> Only <strong>Project Manager (PM Baseline)</strong> or <strong>Project Management (Admin)</strong> can formally sign off and close completed orders.
               </span>
             </div>
           ) : (
@@ -224,7 +224,7 @@ export const CloseOrderModal: React.FC<CloseOrderModalProps> = ({
               }`}
             >
               <CheckCircle2 className="w-4 h-4" />
-              Confirm & Close Purchase Order
+              Confirm & Close Order
             </button>
           </div>
         </form>

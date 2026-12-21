@@ -1214,7 +1214,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const po = purchaseOrders.find(p => p.id === item.poId);
       if (!po) return { success: false, error: 'PO not found' };
-      if (po.isClosed) return { success: false, error: 'Cannot modify closed Purchase Order.' };
+      if (po.isClosed) return { success: false, error: 'Cannot modify closed Order.' };
 
       const line = po.productLines.find(l => l.id === item.productLineId);
       if (!line) return { success: false, error: 'Product Line not found' };
@@ -1853,7 +1853,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const po = purchaseOrders.find(p => p.id === poId);
     if (!po) return { success: false, error: 'PO not found' };
-    if (po.isClosed) return { success: false, error: 'Cannot update materials on a closed Purchase Order.' };
+    if (po.isClosed) return { success: false, error: 'Cannot update materials on a closed Order.' };
 
     const line = po.productLines.find(l => l.id === productLineId);
     if (!line) return { success: false, error: 'Product Line not found' };
@@ -2333,17 +2333,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const id = `po-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const poNumber = (newPoData.poNumber || '').trim();
     if (!poNumber) {
-      return { success: false, error: 'PO Number is required. Please provide a valid PO Identifier.' };
+      return { success: false, error: 'Order Number is required. Please provide a valid Order Number.' };
     }
 
-    // Validate provided PO Number is strictly unique (case-insensitive & whitespace trimmed)
+    // Validate provided Order Number is strictly unique (case-insensitive & whitespace trimmed)
     const isDuplicate = purchaseOrders.some(
       p => p.poNumber.trim().toLowerCase() === poNumber.toLowerCase()
     );
     if (isDuplicate) {
       return {
         success: false,
-        error: `Duplicate PO Number: Purchase Order "${poNumber}" already exists in the system. PO Numbers must be strictly unique.`
+        error: `Duplicate Order Number: Order "${poNumber}" already exists in the system. Order Numbers must be strictly unique.`
       };
     }
 
@@ -2544,7 +2544,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       poNumber,
       'CREATE_PO',
       newPO.contractReviewRef,
-      `Created Purchase Order with ${productLines.length} product line(s).`
+      `Created Order with ${productLines.length} product line(s).`
     );
 
     return { success: true, poId: id };
@@ -2555,7 +2555,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     replaceExisting: boolean = false
   ): { success: boolean; count: number; error?: string } => {
     if (!newPos || newPos.length === 0) {
-      return { success: false, count: 0, error: 'No purchase orders to import.' };
+      return { success: false, count: 0, error: 'No orders to import.' };
     }
 
     const existingIndexMap = new Map<string, number>();
@@ -2703,8 +2703,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'BULK_IMPORT_PO',
       'CSV-EXCEL-IMPORT',
       skipped.length > 0
-        ? `Bulk imported ${importedCount} purchase orders; skipped ${skipped.length} protected order(s): ${skipped.join(', ')}.`
-        : `Bulk imported ${importedCount} purchase orders into active system pipeline.`
+        ? `Bulk imported ${importedCount} orders; skipped ${skipped.length} protected order(s): ${skipped.join(', ')}.`
+        : `Bulk imported ${importedCount} orders into active system pipeline.`
     );
 
     if (skipped.length > 0) {
@@ -2724,13 +2724,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!isAllowedRole) {
       return {
         success: false,
-        error: `Permission Denied: Only Project Manager (PM Baseline) or Project Management (Admin) can formally sign off and close completed purchase orders. Current role: ${activeRole}`
+        error: `Permission Denied: Only Project Manager (PM Baseline) or Project Management (Admin) can formally sign off and close completed orders. Current role: ${activeRole}`
       };
     }
 
     const po = purchaseOrders.find(p => p.id === poId);
     if (!po) {
-      return { success: false, error: 'Purchase Order not found.' };
+      return { success: false, error: 'Order not found.' };
     }
 
     const allMilestonesCompleted = po.productLines.every(line =>
@@ -2740,7 +2740,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!allMilestonesCompleted) {
       return {
         success: false,
-        error: 'Cannot close purchase order: All milestones across all product lines must be completed first.'
+        error: 'Cannot close order: All milestones across all product lines must be completed first.'
       };
     }
 

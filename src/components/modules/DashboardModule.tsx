@@ -342,7 +342,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search PO #, Customer, Product, Stage..."
+                placeholder="Search Order #, Customer, Product, Stage..."
                 className="w-full pl-8 pr-8 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition-all shadow-2xs"
               />
               {searchQuery && (
@@ -380,7 +380,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-100/70 text-slate-600 font-bold uppercase text-[10px] tracking-wider">
-                <th className="py-4 px-6">PO Number</th>
+                <th className="py-4 px-6">Order Number</th>
                 <th className="py-4 px-6">Customer</th>
                 <th className="py-4 px-6">Product Details</th>
                 <th className="py-4 px-6">Current Live Status</th>

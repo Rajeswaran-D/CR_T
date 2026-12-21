@@ -401,7 +401,7 @@ export const AdministrationModule: React.FC<AdministrationModuleProps> = ({ onSe
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100/70 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px] tracking-wider">
-                    <th className="py-3 px-4">PO Number</th>
+                    <th className="py-3 px-4">Order Number</th>
                     <th className="py-3 px-4">Customer</th>
                     <th className="py-3 px-4">Product Details</th>
                     <th className="py-3 px-4">Order Dates</th>
@@ -722,7 +722,7 @@ export const AdministrationModule: React.FC<AdministrationModuleProps> = ({ onSe
                     </h2>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Standard milestone cycle days applied when new customer purchase orders are booked.
+                    Standard milestone cycle days applied when new customer orders are booked.
                   </p>
                 </div>
 

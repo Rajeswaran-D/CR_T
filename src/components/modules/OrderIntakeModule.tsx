@@ -180,19 +180,19 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
     );
 
   const validate = (): boolean => {
-    // 1. PO Number validation
+    // 1. Order Number validation
     const trimmedPoNum = customPoNumber.trim();
     if (!trimmedPoNum) {
-      setErrorMsg("PO Number is required. Please enter a unique PO Identifier.");
+      setErrorMsg("Order Number is required. Please enter a unique Order Number (e.g. DM24006L).");
       return false;
     }
 
-    // Strict PO Number Uniqueness validation
+    // Strict Order Number Uniqueness validation
     const isDuplicate = purchaseOrders.some(
       (p) => p.poNumber.trim().toLowerCase() === trimmedPoNum.toLowerCase()
     );
     if (isDuplicate) {
-      setErrorMsg(`Duplicate PO Number: Purchase order "${trimmedPoNum}" already exists. PO numbers must be strictly unique.`);
+      setErrorMsg(`Duplicate Order Number: Order "${trimmedPoNum}" already exists. Order numbers must be strictly unique.`);
       return false;
     }
 
@@ -231,7 +231,7 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
 
     // 6. Product Lines validation
     if (!lines || lines.length === 0) {
-      setErrorMsg("At least one product line is required to create a purchase order.");
+      setErrorMsg("At least one product line is required to create an order.");
       return false;
     }
 
@@ -312,7 +312,7 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
       setCreatedPOId(result.poId);
       setStep("baseline");
     } else {
-      setErrorMsg(result.error || "Failed to create purchase order. Please check all required fields.");
+      setErrorMsg(result.error || "Failed to create order. Please check all required fields.");
       setStep("details");
     }
   };
@@ -338,9 +338,9 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
               </span>
             )}
           </div>
-          <h1 className="text-2xl font-black tracking-tight">1. Customer Purchase Order (PO)</h1>
+          <h1 className="text-2xl font-black tracking-tight">1. Customer Order Intake</h1>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-            Create new customer purchase orders, configure multi-product line specifications, and initialize baseline milestone planning.
+            Create new customer orders, configure multi-product line specifications, and initialize baseline milestone planning.
           </p>
         </div>
 
@@ -371,7 +371,7 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
           <ShieldCheck className="w-10 h-10 text-slate-300" />
           <p className="font-bold text-slate-700">Order Creation Restricted</p>
           <p className="text-xs text-slate-500 max-w-sm">
-            Only the <span className="font-semibold text-emerald-700">Sales / AE</span> role can create new Purchase Orders. You can view orders below.
+            Only the <span className="font-semibold text-emerald-700">Sales / AE</span> role can create new Orders. You can view orders below.
           </p>
         </div>
       )}
@@ -396,12 +396,12 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
                     <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="e.g. Petrobras Offshore Ltd." className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-emerald-500 bg-white" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">PO Number *</label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">Order Number *</label>
                     <div className="relative">
                       <input
                         value={customPoNumber}
                         onChange={(e) => setCustomPoNumber(e.target.value)}
-                        placeholder="e.g. PO-2026-001"
+                        placeholder="e.g. DM24006L"
                         className={`w-full px-3.5 py-2.5 border rounded-lg text-sm focus:outline-none bg-white font-mono font-bold ${
                           customPoNumber.trim() && purchaseOrders.some(p => p.poNumber.trim().toLowerCase() === customPoNumber.trim().toLowerCase())
                             ? 'border-rose-400 text-rose-800 bg-rose-50/40 focus:border-rose-500'
@@ -685,7 +685,7 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
                   <div className="space-y-3">
                     <p className="text-xs font-bold text-slate-700 uppercase tracking-wider">Order Summary</p>
                     <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">
-                      <div className="flex justify-between"><span className="text-slate-500">PO Number</span><span className="font-mono font-bold text-emerald-900">{customPoNumber}</span></div>
+                      <div className="flex justify-between"><span className="text-slate-500">Order Number</span><span className="font-mono font-bold text-emerald-900">{customPoNumber}</span></div>
                       <div className="flex justify-between"><span className="text-slate-500">Customer</span><span className="font-semibold text-slate-900">{customerName}</span></div>
                       {bookedAmount && (
                         <div className="flex justify-between">
@@ -779,9 +779,9 @@ export const OrderIntakeModule: React.FC<OrderIntakeModuleProps> = ({ onNavigate
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-300 font-mono">STAGE 1 INTAKE COMPLETE</span>
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300 font-mono">FORWARDED TO STAGE 2</span>
                           </div>
-                          <h3 className="text-base font-bold text-teal-950">Purchase Order {createdPO.poNumber} Created & Forwarded to Stage 2: CORB Release</h3>
+                          <h3 className="text-base font-bold text-teal-950">Order {createdPO.poNumber} Created & Forwarded to Stage 2: CORB Release</h3>
                           <p className="text-xs text-teal-800">
-                            Customer Purchase Order intake is complete. The immediate next step is <strong>Stage 2 (CORB Release)</strong> signoff. Please proceed to Stage 2 to record the CORB completion date.
+                            Customer Order intake is complete. The immediate next step is <strong>Stage 2 (CORB Release)</strong> signoff. Please proceed to Stage 2 to record the CORB completion date.
                           </p>
                         </div>
                       </div>
