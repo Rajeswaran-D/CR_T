@@ -306,31 +306,63 @@ export const AdministrationModule: React.FC<AdministrationModuleProps> = ({ onSe
       {activeTab === 'history' && (
         <div className="space-y-6">
           
-          {/* Summary Metric Cards */}
+          {/* Summary Metric Cards (Click to Filter) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setHistoryStatusFilter('all')}
+              className={`text-left bg-white rounded-2xl p-4 shadow-xs cursor-pointer transition-all border ${
+                historyStatusFilter === 'all'
+                  ? 'border-slate-800 ring-2 ring-slate-800/20'
+                  : 'border-slate-200 hover:border-slate-300'
+              }`}
+            >
               <div className="text-[11px] font-bold text-slate-400 font-mono uppercase">Total Historical Orders</div>
               <div className="text-2xl font-black text-slate-900 mt-1">{purchaseOrders.length}</div>
               <div className="text-[10px] text-slate-500 font-mono mt-0.5">All registered orders in system</div>
-            </div>
+            </button>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setHistoryStatusFilter(prev => prev === 'completed' ? 'all' : 'completed')}
+              className={`text-left bg-white rounded-2xl p-4 shadow-xs cursor-pointer transition-all border ${
+                historyStatusFilter === 'completed'
+                  ? 'border-emerald-600 ring-2 ring-emerald-500/25'
+                  : 'border-slate-200 hover:border-emerald-300'
+              }`}
+            >
               <div className="text-[11px] font-bold text-emerald-700 font-mono uppercase">Completed & Delivered</div>
               <div className="text-2xl font-black text-emerald-700 mt-1">{completedOrders.length}</div>
               <div className="text-[10px] text-slate-500 font-mono mt-0.5">100% finished lifecycle</div>
-            </div>
+            </button>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setHistoryStatusFilter(prev => prev === 'cancelled' ? 'all' : 'cancelled')}
+              className={`text-left bg-white rounded-2xl p-4 shadow-xs cursor-pointer transition-all border ${
+                historyStatusFilter === 'cancelled'
+                  ? 'border-rose-600 ring-2 ring-rose-500/25'
+                  : 'border-slate-200 hover:border-rose-300'
+              }`}
+            >
               <div className="text-[11px] font-bold text-rose-700 font-mono uppercase">Cancelled Orders</div>
               <div className="text-2xl font-black text-rose-700 mt-1">{cancelledOrders.length}</div>
               <div className="text-[10px] text-slate-500 font-mono mt-0.5">Terminated with recorded reasons</div>
-            </div>
+            </button>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setHistoryStatusFilter(prev => prev === 'active' ? 'all' : 'active')}
+              className={`text-left bg-white rounded-2xl p-4 shadow-xs cursor-pointer transition-all border ${
+                historyStatusFilter === 'active'
+                  ? 'border-blue-600 ring-2 ring-blue-500/25'
+                  : 'border-slate-200 hover:border-blue-300'
+              }`}
+            >
               <div className="text-[11px] font-bold text-blue-700 font-mono uppercase">Active in Pipeline</div>
               <div className="text-2xl font-black text-blue-700 mt-1">{activeOrders.length}</div>
               <div className="text-[10px] text-slate-500 font-mono mt-0.5">Live shop floor manufacturing</div>
-            </div>
+            </button>
           </div>
 
           {/* Table Container */}
