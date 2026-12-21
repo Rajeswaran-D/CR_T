@@ -82,46 +82,32 @@ MYSQL_PASSWORD=your-password
 
 > **Note:** Initialize the database schema using [`database/mysql-schema.sql`](database/mysql-schema.sql). For cloud MySQL (e.g., Aiven / AWS RDS), set `MYSQL_SSL_CA_PATH` or `MYSQL_SSL_CA`.
 
-### 2. Run in Production / Single-Server Mode (Python Only)
+### 2. Run with Python FastAPI (Single-Server Mode)
 
 ```bash
 # Install Python dependencies
 pip install -r backend/requirements.txt
 
-# Start FastAPI + prebuilt React UI on port 5000
+# Start FastAPI + React UI on port 5000
 python run.py
 # or: python start_backend.py
 ```
 
 Open **`http://127.0.0.1:5000/`** in your browser.
 
-### 3. Frontend Development Mode (Vite HMR)
-
-```bash
-# Install Node dependencies
-npm install
-
-# Start Vite dev server (or both frontend + backend together)
-npm run dev
-# or: npm run start:all
-```
-
 ---
 
-## Scripts & API Reference
+## Commands & API Reference
 
-### NPM Scripts (`package.json`)
+### Python & Database Commands
 
 | Command | Description |
 | :--- | :--- |
-| `npm run dev` | Start Vite development server with HMR |
-| `npm run build` | Type-check (`tsc -b`) and build production bundle to `dist/` |
-| `npm run start:all` | Launch both frontend and backend via `scripts/start_all.py` |
-| `npm run start` | Start Python FastAPI backend (`start_backend.py`) |
-| `npm run db:check` | Verify local database connectivity (`scripts/check_local_db.py`) |
-| `npm run db:data` | Inspect database contents (`scripts/inspect_db_data.py`) |
-| `npm run test:backend` | Run backend API tests (`backend/test_api.py`) |
-| `npm run lint` | Run `oxlint` across the codebase |
+| `python run.py` | Start the FastAPI server and serve the UI on port `5000` |
+| `python start_backend.py` | Alternative entry point to start the Python FastAPI server |
+| `python scripts/check_local_db.py` | Verify local MySQL database connectivity |
+| `python scripts/inspect_db_data.py` | Inspect stored database tables and records |
+| `python backend/test_api.py` | Run the FastAPI backend API test suite |
 
 ### Core Backend Endpoints (`backend/main.py`)
 
@@ -152,5 +138,5 @@ CR_T/
 │   ├── services/            # csvImportService, calculationEngine, storage adapters
 │   └── data/                # Stage definitions & initial structures
 ├── run.py / start_backend.py
-└── package.json
+└── backend/requirements.txt
 ```
