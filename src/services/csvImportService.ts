@@ -915,7 +915,16 @@ function cellToCsvText(cell: any): string {
   if (!cell) return '';
   if (cell.t === 'd') {
     const value = cell.v instanceof Date ? cell.v : new Date(cell.v);
-    if (!Number.isNaN(value.getTime())) return formatDate(value);
+    if (!Number.isNaN(value.getTime())) {
+      // SheetJS cellDates: true produces local-time Date objects (occasionally with sub-minute
+      // rounding drift). Shifting to local noon before reading local calendar fields prevents
+      // positive-UTC timezones (e.g. IST +05:30) from shifting every Excel date back by 1 day.
+      const noon = new Date(value.getTime() + 12 * 60 * 60 * 1000);
+      const yyyy = noon.getFullYear();
+      const mm = String(noon.getMonth() + 1).padStart(2, '0');
+      const dd = String(noon.getDate()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}`;
+    }
   }
   if (cell.t === 'n' && typeof cell.v === 'number' && isDateFormat(cell.z)) {
     const utcValue = (cell.v - 25569) * 86400 * 1000;
@@ -1691,13 +1700,21 @@ export function parseAndValidateCsv(
         if (rawDate && rawDate !== '0' && rawDate !== '-' && rawDate !== 'N/A' && rawDate !== 'NA' && rawDate !== 'null' && rawDate !== 'undefined') {
           const parsed = normalizeCsvDate(rawDate);
           if (parsed) {
-            // Check chronological sanity
-            if (lastActualDate && parsed < lastActualDate && stageDef.stage !== 5) {
-              rowWarnings.push(`Row #${rowNum}: ${stageDef.name} actual date (${parsed}) is earlier than previous milestone date (${lastActualDate}).`);
+            if (parsed > todayStr) {
+              rowErrors.push(`Row #${rowNum}: ${stageDef.name} actual date (${parsed}) cannot be in the future (today is ${todayStr}).`);
+            } else if (poDate && parsed < poDate) {
+              rowErrors.push(`Row #${rowNum}: ${stageDef.name} actual date (${parsed}) cannot be earlier than Customer PO Date (${poDate}).`);
+            } else {
+              // Check chronological sanity
+              if (lastActualDate && parsed < lastActualDate && stageDef.stage !== 5) {
+                rowWarnings.push(`Row #${rowNum}: ${stageDef.name} actual date (${parsed}) is earlier than previous milestone date (${lastActualDate}).`);
+              }
+              stageActualDates[stageDef.key] = parsed;
+              completedCount++;
+              if (!lastActualDate || parsed > lastActualDate) {
+                lastActualDate = parsed;
+              }
             }
-            stageActualDates[stageDef.key] = parsed;
-            completedCount++;
-            lastActualDate = parsed;
           } else if (rawDate.length > 3 && !/^\d+$/.test(rawDate) && !/^(shipped|in assembly|pending|passed|failed|rejected|yes|no|fob|cif)$/i.test(rawDate)) {
             rowWarnings.push(`Row #${rowNum}: Unrecognized date format for ${stageDef.name}: "${rawDate}".`);
           }
@@ -1953,10 +1970,10 @@ export function parseAndValidateCsv(
 
       const milestoneKeys = baseMilestones.map(m => m.key);
       const standardDurations = baseMilestones.map(m => Math.max(1, m.committedDurationDays || 1));
-      const materialReceiptIndex = milestoneKeys.indexOf('material_receipt');
+      const subSupplierIndex = milestoneKeys.indexOf('sub_supplier_po');
       const assemblyIndex = milestoneKeys.indexOf('assembly');
-      if (rawLine.procurementLeadTimeDays && materialReceiptIndex >= 0) {
-        standardDurations[materialReceiptIndex] = rawLine.procurementLeadTimeDays;
+      if (rawLine.procurementLeadTimeDays && subSupplierIndex >= 0) {
+        standardDurations[subSupplierIndex] = rawLine.procurementLeadTimeDays;
       }
       if (rawLine.assemblyLeadTimeDays && assemblyIndex >= 0) {
         standardDurations[assemblyIndex] = rawLine.assemblyLeadTimeDays;
@@ -1987,7 +2004,7 @@ export function parseAndValidateCsv(
       }
 
       const plannedAnchors = baseMilestones.map(m =>
-        m.key === 'material_receipt'
+        m.key === 'sub_supplier_po'
           ? (rawLine.stagePlannedDates[m.key] || sourceMaterialExpectedDate || effectiveMatExpectedDate)
           : rawLine.stagePlannedDates[m.key]
       );
@@ -2052,7 +2069,7 @@ export function parseAndValidateCsv(
 
         const alignedBase = alignedBaselines[mIdx];
         const sourcePlannedEnd = rawLine.stagePlannedDates[m.key]
-          || (m.key === 'material_receipt' ? rawLine.matExpectedDate : undefined)
+          || (m.key === 'sub_supplier_po' ? rawLine.matExpectedDate : undefined)
           || (m.key === 'shipment' ? group.deliveryDate : undefined);
         const effectivePlannedEnd = alignedBase.end;
         const baselineStart = alignedBase.start;
@@ -2064,7 +2081,7 @@ export function parseAndValidateCsv(
           adjustedPlannedDateCount++;
           warnings.push(`Row #${rawLine.rowIndex}: ${m.name} planned date ${sourcePlannedEnd} conflicts with the preceding stage sequence; planning uses ${effectivePlannedEnd}.`);
         }
-        const sourceDurationDays = m.key === 'material_receipt'
+        const sourceDurationDays = m.key === 'sub_supplier_po'
           ? rawLine.procurementLeadTimeDays
           : (m.key === 'assembly' ? rawLine.assemblyLeadTimeDays : undefined);
         const stageDurationConflict = sourceDurationDays !== undefined
@@ -2079,7 +2096,7 @@ export function parseAndValidateCsv(
         const isInhouseStage = ['machining', 'assembly', 'fg', 'customer_inspection', 'painting', 'trn', 'shipment'].includes(m.key);
         const varianceIsProvisional = baselineIsEstimated
           || stageDurationConflict
-          || (m.key === 'material_receipt' && materialLeadTimeConflict)
+          || (m.key === 'sub_supplier_po' && materialLeadTimeConflict)
           || (inhouseDurationConflict && isInhouseStage)
           || (!explicitActualEnd && Boolean(actualEnd || isCompleted));
 
@@ -2096,11 +2113,12 @@ export function parseAndValidateCsv(
           const isExplicit = Boolean(explicitActualEnd);
           // Use explicit actual date from Excel when present; otherwise use inferred or planned date.
           const effectiveActualEnd = explicitActualEnd || actualEnd || effectivePlannedEnd;
-          const actualStart = actualEnd
+          const rawActualStart = actualEnd
             ? ((m.key === 'sub_supplier_po' && effectiveMatOrderDate)
               ? effectiveMatOrderDate
               : (runningChainDate <= effectiveActualEnd ? runningChainDate : effectiveActualEnd))
             : baselineStart;
+          const actualStart = rawActualStart > effectiveActualEnd ? effectiveActualEnd : rawActualStart;
           runningChainDate = effectiveActualEnd > runningChainDate ? effectiveActualEnd : runningChainDate;
 
           let calculatedDelay = 0;
@@ -2145,6 +2163,7 @@ export function parseAndValidateCsv(
             varianceDays: isCorbStage ? 0 : varianceDays,
             delayReason: isCorbStage ? undefined : delayReason,
             delayCategory: isCorbStage ? undefined : delayCategory,
+            backdateReason: (!isCorbStage && effectiveActualEnd < todayStr) ? 'Historical spreadsheet import' : m.backdateReason,
             docRef: m.key === 'po_from_customer'
               ? 'PO-INTAKE'
               : (isExplicit ? 'LEGACY-IMPORT' : (isStatusBridged ? 'AUTO-BRIDGED' : (actualEnd ? 'AUTO-INFERRED' : 'AUTO-BRIDGED'))),
